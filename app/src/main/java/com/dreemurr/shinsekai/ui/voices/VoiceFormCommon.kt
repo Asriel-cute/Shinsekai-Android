@@ -33,11 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dreemurr.shinsekai.R
+import com.dreemurr.shinsekai.ui.common.SecureKeyField
 import com.dreemurr.shinsekai.voice.TtsProvider
 import com.dreemurr.shinsekai.voice.VoiceLanguages
 
@@ -161,8 +160,6 @@ internal fun ConnectPanelFields(
     onApiKeyChange: (String) -> Unit,
     enabled: Boolean = true,
 ) {
-    var showKey by remember { mutableStateOf(false) }
-
     OutlinedTextField(
         value = name,
         onValueChange = onNameChange,
@@ -190,19 +187,11 @@ internal fun ConnectPanelFields(
         modifier = Modifier.fillMaxWidth(),
     )
 
-    OutlinedTextField(
+    SecureKeyField(
         value = apiKey,
         onValueChange = onApiKeyChange,
         label = { Text(stringResource(R.string.voice_field_api_key)) },
-        singleLine = true,
         enabled = enabled,
-        visualTransformation =
-            if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-        trailingIcon = {
-            TextButton(onClick = { showKey = !showKey }) {
-                Text(stringResource(if (showKey) R.string.action_hide else R.string.action_show))
-            }
-        },
         modifier = Modifier.fillMaxWidth(),
     )
 }

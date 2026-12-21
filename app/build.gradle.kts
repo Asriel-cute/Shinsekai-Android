@@ -16,8 +16,8 @@ android {
         applicationId = "com.dreemurr.shinsekai"
         minSdk = 30
         targetSdk = 37
-        versionCode = 7
-        versionName = "v1.0.6"
+        versionCode = 8
+        versionName = "v1.0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -10,13 +10,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldLabelScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -166,4 +176,43 @@ fun EmptyState(
             textAlign = TextAlign.Center,
         )
     }
+}
+
+// 密钥输入：恒为掩码，不提供显示/隐藏；OutlinedSecureTextField 只收 TextFieldState，这里与外部 String 双向同步。
+// 草稿存 VM，用普通 remember，不随 rememberSaveable 把密钥写进实例状态。
+@Composable
+fun SecureKeyField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: @Composable (TextFieldLabelScope.() -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    supportingText: @Composable (() -> Unit)? = null,
+) {
+    val state = remember { TextFieldState(value) }
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    // 字段最近一次上报的文本：外部值等于它说明只是回显，不回写，避免旧回显盖掉更新的按键。
+    var reported by remember { mutableStateOf(value) }
+
+    // 字段 → 外部。
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect {
+            reported = it
+            currentOnValueChange(it)
+        }
+    }
+    // 外部 → 字段：仅外部改值（异步回填等）且与字段不一致时回写。
+    LaunchedEffect(value) {
+        if (value != state.text.toString() && value != reported) {
+            state.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+
+    OutlinedSecureTextField(
+        state = state,
+        modifier = modifier,
+        enabled = enabled,
+        label = label,
+        supportingText = supportingText,
+    )
 }

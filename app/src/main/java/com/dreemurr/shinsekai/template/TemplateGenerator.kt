@@ -144,7 +144,7 @@ object TemplateGenerator {
         append("想看用户当前画面时，调用 request_camera 工具（无参数）发起画面请求；画面会作为工具结果与图像消息送达，随后在同一轮内继续回复并对画面作出反应。其余输出仍为规定的 JSON。\n\n")
     }
 
-    // 主控固定语义：AI 可补写日常台词并按需复述用户台词，其余规则沿用通用提示词。
+    // 主控固定语义：AI 可补写日常台词并固定把用户台词作为首项复述，其余规则沿用通用提示词。
     private fun StringBuilder.appendPlayerSection(player: Character?) {
         if (player == null) return
         val name = player.name
@@ -153,8 +153,7 @@ object TemplateGenerator {
             .append("已经说出的台词、主动动作及明确表达的心理活动；用户给出的台词、行动和纠正优先。\n")
         append("涉及关键行动、重大选择、承诺或立场时，若用户没有明确表态，可等待用户回复，尽量不替主控决定。\n")
         append("涉及").append(name).append("的旁白应写出").append(name).append("，不要用“你”指代。\n")
-        append("主控台词复述：自行判断本轮是否需要把用户台词（可帮助用户补充润色）作为 dialog 首项复述，不必每轮都加；不需要时不添加，直接推进剧情。\n")
-        append("复述项不受 500 字左右的篇幅限制，也不必按句意拆条。\n")
+        append("主控台词复述：必须把用户台词作为 dialog 首项复述，可以适当补充润色。\n")
     }
 
     private fun StringBuilder.appendRequirements(
@@ -183,7 +182,7 @@ object TemplateGenerator {
         rule("角色名限制：name 字段只能是以下之一：$names 以及其他可能出现的人物名，或者固定关键字：$reservedKeywords。")
         appendSpriteRules(spriteChars, plainChars, nonSpeechNames)
         appendPresentationRules(hasScenes, hasBgm)
-        rule("台词风格：speech 字段须为简体中文，内容尽量符合角色个性、说话方式与背景设定。除$nonSpeechNames 外不得包含动作、表情、心理、旁白或解释等。")
+        rule("台词风格：speech 字段须为简体中文，内容尽量符合角色个性、说话方式与背景设定。除 旁白 外不得包含动作、表情、心理、旁白或解释等，即禁止「（小声）」「（微笑）」这类括号描写")
         appendTranslationRules(translationTargets, nonSpeechNames)
         // 仅提示模型按句意拆条，不在前端截断。
         rule("篇幅控制：每个元素的 speech 字段不超过 500 字左右；内容多时必须按句意拆成多个元素，即同一角色连续说话或中间情绪变化就拆成多个元素。")
@@ -219,7 +218,7 @@ object TemplateGenerator {
         val grouped = targets.groupBy({ it.second }, { it.first })
             .entries
             .joinToString("；") { (language, names) -> "${names.joinToString("、")}→$language" }
-        rule("翻译字段：$grouped。上述角色每条台词必须输出目标语言的非空 translate，自动则自行判断目标语言，仅用于语音合成；绝对不得包含动作、表情、心理、旁白或解释等。")
+        rule("翻译字段：$grouped。上述角色每条台词必须输出目标语言的非空 translate，自动则自行判断目标语言，仅用于语音合成；绝对不得包含动作、表情、心理、旁白或解释等,「（小声）」「（微笑）」这类括号舞台指示一律禁止，否则会被语音合成读出")
         rule("翻译范围：未列出的角色、$nonSpeechNames、陌生角色及 speech 为空的条目不填 translate。")
     }
 

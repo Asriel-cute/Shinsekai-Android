@@ -2,18 +2,14 @@ package com.dreemurr.shinsekai.session
 
 import com.dreemurr.shinsekai.background.Background
 import com.dreemurr.shinsekai.character.Character
-import com.dreemurr.shinsekai.chat.CAMERA_ALIAS_NAME
-import com.dreemurr.shinsekai.chat.CAMERA_MARKER_NAME
 import com.dreemurr.shinsekai.chat.CAMERA_TOOL_NAME
 import com.dreemurr.shinsekai.chat.CAMERA_TOOL_RESULT
-import com.dreemurr.shinsekai.chat.CHOICE_ALIAS_NAME
 import com.dreemurr.shinsekai.chat.CHOICE_MARKER_NAME
 import com.dreemurr.shinsekai.chat.DialogJsonParser
 import com.dreemurr.shinsekai.chat.InputItem
 import com.dreemurr.shinsekai.chat.InputType
 import com.dreemurr.shinsekai.chat.PresentationKind
 import com.dreemurr.shinsekai.chat.Role
-import com.dreemurr.shinsekai.chat.STAT_ALIAS_NAME
 import com.dreemurr.shinsekai.chat.STAT_MARKER_NAME
 import com.dreemurr.shinsekai.chat.ThinkingPart
 import com.dreemurr.shinsekai.chat.presentationKind
@@ -294,23 +290,19 @@ class SessionRepository(
         items
     }
 
-    // 与上游一致保留模型写的展示条目做格式强化（剥掉模型会逐渐不再输出）；只剥 CAMERA 合成标记与已关闭的 STAT/CHOICE，全剥返回空串、无可剥保持原文。
+    // 与上游一致保留模型写的展示条目做格式强化（剥掉模型会逐渐不再输出）；只剥已关闭的 STAT/CHOICE，全剥返回空串、无可剥保持原文。
     private fun stripPresentationDialogs(
         content: String,
         statEnabled: Boolean,
         choiceEnabled: Boolean,
     ): String {
         // 原文预筛（剥离规则的超集）：带引号匹配排除台词正文里的同名词，避免每轮白解析；误命中只是多解析一条。
-        val maybeCamera = content.containsQuoted(CAMERA_MARKER_NAME) || content.containsQuoted(CAMERA_ALIAS_NAME)
-        val maybeStat = !statEnabled &&
-            (content.containsQuoted(STAT_MARKER_NAME) || content.containsQuoted(STAT_ALIAS_NAME))
-        val maybeChoice = !choiceEnabled &&
-            (content.containsQuoted(CHOICE_MARKER_NAME) || content.containsQuoted(CHOICE_ALIAS_NAME))
-        if (!maybeCamera && !maybeStat && !maybeChoice) return content
+        val maybeStat = !statEnabled && content.containsQuoted(STAT_MARKER_NAME)
+        val maybeChoice = !choiceEnabled && content.containsQuoted(CHOICE_MARKER_NAME)
+        if (!maybeStat && !maybeChoice) return content
         val dialogs = DialogJsonParser.parseAll(content)
         val kept = dialogs.filterNot { dialog ->
             when (presentationKind(dialog.name)) {
-                PresentationKind.Camera -> true
                 PresentationKind.Stat -> !statEnabled
                 PresentationKind.Choice -> !choiceEnabled
                 else -> false

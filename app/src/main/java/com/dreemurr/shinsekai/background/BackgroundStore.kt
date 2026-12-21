@@ -108,7 +108,7 @@ internal class BackgroundStore(private val rootDir: File) {
             move(outDir, finalDir)
         } catch (e: IOException) {
             if (backup != null && backup.exists() && !finalDir.exists()) {
-                runCatching { move(backup, finalDir) }
+                runCatching { move(backup, finalDir) }.onFailure { it.printStackTrace() }
             }
             throw BackgroundPackageException(ImportError.Io, "安装背景目录失败: $id", e)
         }

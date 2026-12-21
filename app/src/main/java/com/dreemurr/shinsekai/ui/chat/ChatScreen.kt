@@ -129,6 +129,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
+// ModalBottomSheet 仍处实验期，仅聊天页两处弹层需要 opt-in。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(

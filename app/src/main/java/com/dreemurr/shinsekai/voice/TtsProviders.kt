@@ -252,6 +252,7 @@ internal object TtsResponses {
     fun minimaxVoiceIds(body: String): List<String> {
         val found = LinkedHashSet<String>()
         runCatching { collectVoiceIds(providerJson.parseToJsonElement(body), found) }
+            .onFailure { it.printStackTrace() }
         return found.sorted()
     }
 

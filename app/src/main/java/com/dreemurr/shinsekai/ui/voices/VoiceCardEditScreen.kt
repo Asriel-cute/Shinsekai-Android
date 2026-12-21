@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +45,6 @@ import com.dreemurr.shinsekai.voice.TtsProvider
 import kotlinx.coroutines.launch
 
 // 添加/编辑角色声音卡片；模型名仅 MiniMax 手填，Voice ID 支持从服务商拉取。
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceCardEditScreen(
     cardId: String,

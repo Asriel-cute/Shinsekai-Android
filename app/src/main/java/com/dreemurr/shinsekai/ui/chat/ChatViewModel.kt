@@ -7,9 +7,7 @@ import androidx.camera.view.PreviewView
 import com.dreemurr.shinsekai.R
 import com.dreemurr.shinsekai.background.Background
 import com.dreemurr.shinsekai.character.Character
-import com.dreemurr.shinsekai.chat.CAMERA_ALIAS_NAME
 import com.dreemurr.shinsekai.chat.CAMERA_FRAME_TEXT
-import com.dreemurr.shinsekai.chat.CAMERA_MARKER_NAME
 import com.dreemurr.shinsekai.chat.ChatStreamEvent
 import com.dreemurr.shinsekai.chat.ContextCompressor
 import com.dreemurr.shinsekai.chat.Dialog
@@ -112,7 +110,7 @@ class ChatViewModel(
         val compressing: Boolean = false,
         // 回溯或点击选项后回填输入框的一次性草稿。
         val pendingDraft: String? = null,
-        // 视频会话：悬浮摄像头窗、画面变化/CAMERA 请求发帧。
+        // 视频会话：悬浮摄像头窗、画面变化/request_camera 请求发帧。
         val videoChat: Boolean = false,
         // 摄像头已启动（权限通过且控制器创建）。
         val cameraActive: Boolean = false,
@@ -166,7 +164,7 @@ class ChatViewModel(
     private var statEnabled = false
     private var choiceEnabled = false
 
-    // 视频会话状态：悬浮窗与 CAMERA 请求仅在 VIDEO 会话生效。
+    // 视频会话状态：悬浮窗与画面请求仅在 VIDEO 会话生效。
     private var videoChat = false
     private var cameraController: CameraController? = null
     private var cameraCooldownSeconds = 30
@@ -178,11 +176,11 @@ class ChatViewModel(
     // 忙碌期间 trigger 到达的时刻：忙碌时间不计入冷却，基准取 max(上次发帧, 该时刻)防连环发帧。
     private var lastBusyTriggerAt = 0L
 
-    // 本轮出现 CAMERA 画面请求：待可见台词播空后发帧；cameraCut 后到达的台词按打断语义丢弃。
+    // 本轮出现 request_camera 工具请求：待可见台词播空后发帧；cameraCut 后到达的台词按打断语义丢弃。
     private var cameraRequested = false
     private var cameraCut = false
 
-    // CAMERA 经工具调用到达（区别于旧文本保留名）：续跑请求据此重构工具配对；thoughtSignature 仅 Gemini 需要。
+    // CAMERA 经工具调用到达（区别于画面变化自动发帧）：续跑请求据此重构工具配对；thoughtSignature 仅 Gemini 需要。
     private var cameraViaTool = false
     private var cameraThoughtSignature: String? = null
 
@@ -376,8 +374,7 @@ class ChatViewModel(
 
             PresentationKind.Stat -> if (statEnabled) applyStat(dialog)
             PresentationKind.Choice -> if (choiceEnabled) applyChoice(dialog)
-            // CAMERA 请求在 enqueueDialog 单独处理，回放时无副作用。
-            PresentationKind.Camera, null -> Unit
+            null -> Unit
         }
     }
 
@@ -752,7 +749,7 @@ class ChatViewModel(
         }
     }
 
-    // 发帧：拍帧→落盘→user 消息（带图）→常规流式；respectCooldown=true 走空闲冷却（0=关），false 为 CAMERA 请求立即执行。
+    // 发帧：拍帧→落盘→user 消息（带图）→常规流式；respectCooldown=true 走空闲冷却（0=关），false 为工具请求立即执行。
     private fun sendCameraFrame(respectCooldown: Boolean) {
         val controller = cameraController ?: return
         // 拍帧协程完成前状态守卫未更新，靠该标志防重入双发。
@@ -813,7 +810,7 @@ class ChatViewModel(
     }
 
     private fun startStream(cameraContinuation: Boolean = false) {
-        // 续跑请求需要上一段的工具元数据与思考块，先于重置取出；文本保留名路径不重构工具配对。
+        // 续跑请求需要上一段的工具元数据与思考块，先于重置取出；自动发帧不重构工具配对。
         val continuation = cameraContinuation && cameraViaTool
         val continuationSignature = if (continuation) cameraThoughtSignature else null
         val continuationThinking = if (continuation) cameraThinking else emptyList()
@@ -944,18 +941,9 @@ class ChatViewModel(
 
     // 入队并按需发起云语音预取；语言目标只认会话快照，缺快照/translate 时跳过不回退本地语音。
     private fun enqueueDialog(dialog: Dialog) {
-        // CAMERA 即本轮输出终点：记录请求即可，其后到达的台词按打断语义直接丢弃。
+        // 工具命中即本轮输出终点：其后到达的台词按打断语义直接丢弃。
         if (cameraCut) return
         val kind = presentationKind(dialog.name)
-        if (kind == PresentationKind.Camera) {
-            // 旧文本保留名兼容路径；与工具路径共用次数上限。
-            if (cameraCountThisTurn < MAX_CAMERA_PER_TURN) {
-                cameraCountThisTurn++
-                cameraRequested = true
-                cameraCut = true
-            }
-            return
-        }
         enqueuedDialogs++
         // SCENE/bgm/STAT/CHOICE 展示条目只改状态或弹选项，不参与台词展示与语音。
         if (kind != null) {
@@ -1336,37 +1324,17 @@ class ChatViewModel(
     }
 
     private suspend fun persistAssistant(rawText: String, complete: Boolean) {
-        // 工具路径原文不含 CAMERA 条目：落盘时合成标记条目，保持记录/回放形状与文本路径一致。
-        val content = if (cameraViaTool) {
-            DialogJsonParser.encode(
-                DialogJsonParser.parseAll(rawText).filter { it.hasContent() } +
-                    Dialog(name = CAMERA_MARKER_NAME, sprite = "-1"),
-            )
-        } else if (complete) {
-            // 成功轮按解析结果重编码：契约外散文与畸形对象不进上下文，展示条目保留做格式正例。
-            val parsed = DialogJsonParser.parseAll(rawText)
-            val dialogs = (cutAfterCamera(parsed) ?: parsed).filter { it.hasContent() }
+        // 成功轮按解析结果重编码：契约外散文与畸形对象不进上下文，展示条目保留做格式正例。
+        val content = if (complete) {
+            val dialogs = DialogJsonParser.parseAll(rawText).filter { it.hasContent() }
             if (dialogs.isEmpty()) return
             DialogJsonParser.encode(dialogs)
         } else {
             // 残片保持原文：不进请求，记录面板可查看。
-            truncateAfterCamera(rawText)
+            rawText
         }
         if (content.isBlank()) return
         sessionRepo.appendAssistantResult(sessionId, content, complete)
-    }
-
-    // CAMERA 即本轮输出终点：保留 CAMERA 及其之前的条目（标记随记录持久化），之后的台词丢弃；无 CAMERA 返回 null。
-    private fun cutAfterCamera(dialogs: List<Dialog>): List<Dialog>? {
-        val cameraIndex = dialogs.indexOfFirst { presentationKind(it.name) == PresentationKind.Camera }
-        return if (cameraIndex < 0) null else dialogs.subList(0, cameraIndex + 1)
-    }
-
-    // 残片默认保持原文，仅在存在 CAMERA 截断点时重编码截断。
-    private fun truncateAfterCamera(rawText: String): String {
-        if (!rawText.contains(CAMERA_MARKER_NAME) && !rawText.contains(CAMERA_ALIAS_NAME)) return rawText
-        return cutAfterCamera(DialogJsonParser.parseAll(rawText))
-            ?.let { DialogJsonParser.encode(it) } ?: rawText
     }
 
     companion object {

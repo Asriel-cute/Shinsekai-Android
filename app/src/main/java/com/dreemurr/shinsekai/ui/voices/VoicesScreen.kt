@@ -2,7 +2,6 @@ package com.dreemurr.shinsekai.ui.voices
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
@@ -59,7 +57,6 @@ import java.util.Locale
 private const val VOICE_PACKS_URL = "https://dreemurr.com.cn/shinsekai/voices/"
 
 // 语音 Tab 根页：角色声音卡片列表，右上角「下载」「克隆」「添加」。
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoicesScreen(
     onAddCard: () -> Unit,
@@ -190,7 +187,6 @@ fun VoicesScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VoiceCardItem(
     card: VoiceCard,

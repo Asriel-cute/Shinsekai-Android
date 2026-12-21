@@ -257,7 +257,9 @@ class TtsRepository {
                 language = params.language,
             ),
         )
-        currentCoroutineContext().job.invokeOnCompletion { runCatching { call.cancel() } }
+        currentCoroutineContext().job.invokeOnCompletion {
+            runCatching { call.cancel() }.onFailure { it.printStackTrace() }
+        }
         val response = call.execute()
         if (!response.isSuccessful) return SynthResult.Failure(responseError(response))
         val audio = ByteArrayOutputStream()

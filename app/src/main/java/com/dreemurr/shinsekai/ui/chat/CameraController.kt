@@ -104,7 +104,7 @@ class CameraController(private val context: Context) {
     // 解绑并释放线程；离开聊天页 / VM 销毁时调用。
     fun stop() {
         stopped = true
-        runCatching { provider?.unbindAll() }
+        runCatching { provider?.unbindAll() }.onFailure { it.printStackTrace() }
         provider = null
         imageCapture = null
         baselineGrid = null

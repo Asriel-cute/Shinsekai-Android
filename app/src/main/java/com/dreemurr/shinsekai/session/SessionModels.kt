@@ -3,7 +3,7 @@ package com.dreemurr.shinsekai.session
 import com.dreemurr.shinsekai.chat.Role
 import kotlinx.serialization.Serializable
 
-// 会话类型；VIDEO 启用视频聊天：悬浮摄像头窗、画面变化/CAMERA 请求发帧，主控规则不生效。
+// 会话类型；VIDEO 启用视频聊天：悬浮摄像头窗、画面变化/request_camera 请求发帧，主控规则不生效。
 @Serializable
 enum class ChatType { TEXT, VIDEO }
 

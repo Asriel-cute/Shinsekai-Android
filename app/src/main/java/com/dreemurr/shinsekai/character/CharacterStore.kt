@@ -111,7 +111,7 @@ internal class CharacterStore(private val rootDir: File) {
             move(outDir, finalDir)
         } catch (e: IOException) {
             if (backup != null && backup.exists() && !finalDir.exists()) {
-                runCatching { move(backup, finalDir) }
+                runCatching { move(backup, finalDir) }.onFailure { it.printStackTrace() }
             }
             throw CharacterPackageException(ImportError.Io, "安装角色目录失败: $id", e)
         }

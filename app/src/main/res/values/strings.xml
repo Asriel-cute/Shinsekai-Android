@@ -11,8 +11,6 @@
     <string name="action_retry">重试</string>
     <string name="action_save">保存</string>
     <string name="action_back">返回</string>
-    <string name="action_show">显示</string>
-    <string name="action_hide">隐藏</string>
 
     <!-- 底部导航 -->
     <string name="tab_sessions">会话</string>

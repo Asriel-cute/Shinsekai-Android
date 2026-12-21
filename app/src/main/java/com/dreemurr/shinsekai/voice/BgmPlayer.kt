@@ -54,8 +54,8 @@ class BgmPlayer {
 
     fun stop() {
         player?.let { p ->
-            runCatching { if (p.isPlaying) p.stop() }
-            runCatching { p.release() }
+            runCatching { if (p.isPlaying) p.stop() }.onFailure { it.printStackTrace() }
+            runCatching { p.release() }.onFailure { it.printStackTrace() }
         }
         player = null
         currentFile = null

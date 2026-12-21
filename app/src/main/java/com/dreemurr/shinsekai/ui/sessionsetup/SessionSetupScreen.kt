@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,7 +29,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,7 +69,6 @@ import com.dreemurr.shinsekai.ui.common.ColorDot
 import com.dreemurr.shinsekai.ui.common.EmptyState
 
 // 新建与编辑共用：角色、主控、场景、云语音与数值/选项开关；编辑保存时按当前参数重生成 system 快照。
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionSetupScreen(
     sessionId: String?,
@@ -599,7 +596,6 @@ private const val CHIP_COLLAPSED_LINES = 3
 private const val CHIP_EXPAND_MIN_CHARACTERS = 6
 
 // 角色紧凑选择器：已选置顶；收起态按行数裁剪（避免与 LazyColumn 嵌套滚动崩溃），展开显示全部。
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CharacterChipPicker(
     characters: List<Character>,

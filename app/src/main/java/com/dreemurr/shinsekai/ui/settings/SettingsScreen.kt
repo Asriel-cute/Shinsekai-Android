@@ -29,7 +29,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,8 +55,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,11 +72,11 @@ import com.dreemurr.shinsekai.chat.ProviderConfig
 import com.dreemurr.shinsekai.chat.ReasoningEffort
 import com.dreemurr.shinsekai.di.LocalAppContainer
 import com.dreemurr.shinsekai.settings.ThemeMode
+import com.dreemurr.shinsekai.ui.common.SecureKeyField
 import com.dreemurr.shinsekai.update.UpdateCheckResult
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onShowOnboarding: () -> Unit) {
     val container = LocalAppContainer.current
@@ -94,7 +91,6 @@ fun SettingsScreen(onShowOnboarding: () -> Unit) {
     val themeMode by vm.themeMode.collectAsStateWithLifecycle()
     val updateState by vm.updateState.collectAsStateWithLifecycle()
 
-    var showKey by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     // 检查到新版本后展示下载弹窗；null 表示无弹窗。
     var pendingUpdate by remember { mutableStateOf<UpdateCheckResult.Latest?>(null) }
@@ -174,23 +170,13 @@ fun SettingsScreen(onShowOnboarding: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    // 暂不迁移 OutlinedSecureTextField：它是 TextFieldState 版，需与本表单的 StateFlow 双向同步。
-                    @Suppress("DEPRECATION")
-                    OutlinedTextField(
+                    SecureKeyField(
                         value = config.apiKey,
                         onValueChange = { value ->
                             updateConfig(activeProvider) { it.copy(apiKey = value) }
                         },
                         label = { Text(stringResource(R.string.settings_api_key_label)) },
                         supportingText = { Text(stringResource(R.string.settings_api_key_hint)) },
-                        singleLine = true,
-                        visualTransformation =
-                            if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            TextButton(onClick = { showKey = !showKey }) {
-                                Text(stringResource(if (showKey) R.string.action_hide else R.string.action_show))
-                            }
-                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -372,7 +358,7 @@ fun SettingsScreen(onShowOnboarding: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 
