@@ -110,7 +110,7 @@
     <string name="compress_failed">压缩失败，请检查网络后重试</string>
     <string name="compress_too_few">记录太少，无需压缩</string>
     <string name="chat_tts_failed_format">语音合成失败：%1$s</string>
-    <string name="chat_tts_missing_translation_format">部分台词缺少朗读文本，已跳过语音：%1$s</string>
+    <string name="chat_tts_missing_translation_format">「%1$s」的台词缺少朗读文本，已跳过语音</string>
     <string name="chat_tts_synthesizing">语音准备中…</string>
     <string name="chat_tts_save_failed">音频保存失败</string>
     <string name="chat_tts_unknown_error">未知错误</string>

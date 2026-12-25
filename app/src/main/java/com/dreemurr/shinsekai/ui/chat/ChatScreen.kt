@@ -145,7 +145,6 @@ fun ChatScreen(
         },
     )
     val state by vm.state.collectAsStateWithLifecycle()
-    val toast by vm.toast.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var showRecord by remember { mutableStateOf(false) }
@@ -185,10 +184,11 @@ fun ChatScreen(
         stringResource(R.string.record_user_label_as_format, it)
     } ?: stringResource(R.string.record_user_label)
 
-    LaunchedEffect(toast) {
-        val message = toast ?: return@LaunchedEffect
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        vm.consumeToast()
+    // 一次性提示事件逐条弹出；语音失败/缺译文在发生时就已送达，不等待队列播完。
+    LaunchedEffect(vm) {
+        vm.toast.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     // 回溯后把被回溯的用户消息回填输入框。

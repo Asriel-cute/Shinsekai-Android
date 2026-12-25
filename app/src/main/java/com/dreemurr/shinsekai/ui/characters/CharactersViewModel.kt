@@ -9,6 +9,9 @@ import com.dreemurr.shinsekai.character.Conflict
 import com.dreemurr.shinsekai.character.ConflictDecision
 import com.dreemurr.shinsekai.character.ImportOutcome
 import com.dreemurr.shinsekai.core.ImportError
+import com.dreemurr.shinsekai.core.ZipPackageException
+import com.dreemurr.shinsekai.core.ZipPackageExtractor
+import com.dreemurr.shinsekai.core.normalizeEntryPath
 import com.dreemurr.shinsekai.core.queryDisplayName
 import com.dreemurr.shinsekai.di.AppContainer
 import kotlinx.coroutines.Dispatchers
@@ -18,8 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.InputStream
-import java.util.zip.ZipInputStream
+import java.util.UUID
+import java.util.zip.ZipFile
 
 // 单一「导入」入口同时接收 .char 与 .bg：先按包内容嗅探类型再分发。
 class CharactersViewModel(private val container: AppContainer) : ViewModel() {
@@ -45,6 +48,9 @@ class CharactersViewModel(private val container: AppContainer) : ViewModel() {
     // 待决议 token -> 是否背景包，resolve 时找回分发目标。
     private val backgroundTokens = mutableSetOf<String>()
 
+    // 导入暂存目录（固定路径，启动时清扫进程残留）；每次导入用 UUID 文件名，结束在 finally 删除。
+    private val stagingDir = ZipPackageExtractor.importStagingDir(container.appContext.cacheDir)
+
     fun import(uri: Uri) {
         val resolver = container.appContext.contentResolver
         launchImport {
@@ -52,11 +58,27 @@ class CharactersViewModel(private val container: AppContainer) : ViewModel() {
             val open = {
                 resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString())
             }
-            val isBackground = withContext(Dispatchers.IO) { sniffBackground(open, name) }
-            if (isBackground) {
-                container.backgroundRepository.import(open, name)
-            } else {
-                container.characterRepository.import(open, name)
+            withContext(Dispatchers.IO) {
+                // 来源流只打开一次：暂存后嗅探与解压都走本地文件随机访问。
+                val staged = File(stagingDir, "${UUID.randomUUID()}.zip")
+                try {
+                    ZipPackageExtractor.stage(open, staged)
+                    val isBackground = sniffBackground(staged, name)
+                    if (isBackground) {
+                        container.backgroundRepository.import(staged, name)
+                    } else {
+                        container.characterRepository.import(staged, name)
+                    }
+                } catch (e: ZipPackageException) {
+                    // 暂存失败尚未判明类型：.bg 扩展名按背景包文案报错，其余沿用角色包文案。
+                    if (name?.endsWith(".bg", ignoreCase = true) == true) {
+                        BackgroundImportOutcome.Failed(e.error)
+                    } else {
+                        ImportOutcome.Failed(e.error)
+                    }
+                } finally {
+                    staged.delete()
+                }
             }
         }
     }
@@ -144,20 +166,19 @@ class CharactersViewModel(private val container: AppContainer) : ViewModel() {
             ImportError.Io -> R.string.err_io
         }
 
-        // 扩展名优先；无法判断时流式扫条目名，根目录 background.yaml 即判背景包（导出工具 yaml 在首位）。
-        private fun sniffBackground(open: () -> InputStream, name: String?): Boolean {
+        // 扩展名优先；无法判断时只扫 ZipFile 中央目录条目名，根目录 yaml 决定类型，不解压任何数据。
+        private fun sniffBackground(staged: File, name: String?): Boolean {
             if (name != null && name.endsWith(".char", ignoreCase = true)) return false
             if (name != null && name.endsWith(".bg", ignoreCase = true)) return true
             return try {
-                ZipInputStream(open().buffered(64 * 1024)).use { zip ->
-                    while (true) {
-                        val entry = zip.nextEntry ?: break
-                        val path = entry.name.replace('\\', '/').trim().removePrefix("./")
+                ZipFile(staged).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val path = normalizeEntryPath(entries.nextElement().name) ?: continue
                         when {
                             path.equals("background.yaml", ignoreCase = true) -> return true
                             path.equals("character.yaml", ignoreCase = true) -> return false
                         }
-                        zip.closeEntry()
                     }
                 }
                 false // 无根 yaml 时走角色导入，由其报出具体错误。

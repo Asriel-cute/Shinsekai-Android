@@ -104,10 +104,6 @@ class SettingsRepository(
             }
             p[OPENAI_API_TYPE] = settings.configs.getValue(LlmProvider.OPENAI).apiType.name
             p[REASONING_EFFORT] = settings.reasoningEffort
-            // 新结构已全量落盘，清理旧版单配置 key。
-            p.remove(LEGACY_BASE_URL)
-            p.remove(LEGACY_API_KEY_CIPHER)
-            p.remove(LEGACY_MODEL_NAME)
         }
     }
 
@@ -142,7 +138,7 @@ class SettingsRepository(
         }
     }
 
-    // 配置 key 原始快照（无关写入不触发解密重算）；旧版单配置 key 首次读取回退 OpenAI（Responses）。
+    // 配置 key 原始快照（无关写入不触发解密重算）。
     private data class RawConfig(
         val active: String?,
         val apiType: String?,
@@ -162,9 +158,9 @@ class SettingsRepository(
         active = p[ACTIVE_PROVIDER],
         apiType = p[OPENAI_API_TYPE],
         effort = p[REASONING_EFFORT],
-        openaiBaseUrl = p[KEY_OPENAI_BASE_URL] ?: p[LEGACY_BASE_URL],
-        openaiKeyCipher = p[KEY_OPENAI_API_KEY_CIPHER] ?: p[LEGACY_API_KEY_CIPHER],
-        openaiModelName = p[KEY_OPENAI_MODEL_NAME] ?: p[LEGACY_MODEL_NAME],
+        openaiBaseUrl = p[KEY_OPENAI_BASE_URL],
+        openaiKeyCipher = p[KEY_OPENAI_API_KEY_CIPHER],
+        openaiModelName = p[KEY_OPENAI_MODEL_NAME],
         anthropicBaseUrl = p[KEY_ANTHROPIC_BASE_URL],
         anthropicKeyCipher = p[KEY_ANTHROPIC_API_KEY_CIPHER],
         anthropicModelName = p[KEY_ANTHROPIC_MODEL_NAME],
@@ -215,11 +211,6 @@ class SettingsRepository(
         private val ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
         private val OPENAI_API_TYPE = stringPreferencesKey("openai_api_type")
         private val REASONING_EFFORT = stringPreferencesKey("reasoning_effort")
-
-        // 旧版单配置 key，仅作读取回退。
-        private val LEGACY_BASE_URL = stringPreferencesKey("base_url")
-        private val LEGACY_API_KEY_CIPHER = stringPreferencesKey("api_key_cipher")
-        private val LEGACY_MODEL_NAME = stringPreferencesKey("model_name")
 
         private val KEY_OPENAI_BASE_URL = providerKey(LlmProvider.OPENAI, "base_url")
         private val KEY_OPENAI_API_KEY_CIPHER = providerKey(LlmProvider.OPENAI, "api_key_cipher")

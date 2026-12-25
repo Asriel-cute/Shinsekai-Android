@@ -19,14 +19,14 @@ data class ChatSession(
     val voiceLanguages: Map<String, String> = emptyMap(),
     // 会话级云语音开关；关闭后绑定卡片不再合成，回退本地立绘语音。
     val cloudTtsEnabled: Boolean = true,
-    // 数值状态（STAT）开关；开启才加数值规则、显示面板并随每轮消息注入。默认关闭。
-    val statEnabled: Boolean = false,
-    // 对话选项（CHOICE）开关；开启才加选项规则并弹出待选选项。默认关闭。
-    val choiceEnabled: Boolean = false,
+    // 数值状态（STAT）开关；开启才加数值规则、显示面板并随每轮消息注入。
+    val statEnabled: Boolean,
+    // 对话选项（CHOICE）开关；开启才加选项规则并弹出待选选项。
+    val choiceEnabled: Boolean,
     // 绑定的背景包 id；空=无背景。指向已删除的包时按无背景处理。
     val backgroundId: String? = null,
-    // 聊天类型；旧存档缺字段回落普通聊天。
-    val chatType: ChatType = ChatType.TEXT,
+    // 聊天类型；VIDEO 启用视频聊天。
+    val chatType: ChatType,
     val scenario: String,
     val history: List<SessionEntry>, // 首条为 system 提示词快照，可在会话设置页重生成。
     val createdAt: Long,

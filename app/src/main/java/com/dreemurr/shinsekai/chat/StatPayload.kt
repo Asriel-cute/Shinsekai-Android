@@ -15,7 +15,7 @@ data class StatItem(
 private fun formatNumber(value: Double): String =
     if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
 
-// STAT 的 speech 解析：每行 icon|label|value|max（max 可省），兼容旧式「名称: 值/上限」；无 Android 依赖，整表替换由调用方决定。
+// STAT 的 speech 解析：每行 icon|label|value|max（max 可省）；无 Android 依赖，整表替换由调用方决定。
 object StatPayload {
     const val MAX_ITEMS = 8
 
@@ -58,15 +58,11 @@ object StatPayload {
     private val BR = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
     private val BLOCK_END = Regex("</(?:div|li|p)\\s*>", RegexOption.IGNORE_CASE)
     private val TAG = Regex("<[^>]+>")
-    private val LEGACY = Regex(
-        "^\\s*([^:：|]{1,48})\\s*[:：]\\s*([-+]?\\d[\\d,]*(?:\\.\\d+)?)" +
-            "(?:\\s*/\\s*([-+]?\\d[\\d,]*(?:\\.\\d+)?))?\\s*$",
-    )
 
     fun parse(speech: String): List<StatItem> {
         val stats = mutableListOf<StatItem>()
         for (line in statLines(speech)) {
-            val fields = preferredFields(line) ?: legacyFields(line) ?: continue
+            val fields = parseFields(line) ?: continue
             val label = fields[1].trim().take(48)
             if (label.isEmpty()) continue
             val value = number(fields[2]) ?: continue
@@ -101,7 +97,7 @@ object StatPayload {
         }
 
     // icon|label|value[|max]；未给 max 时允许 value 写成 值/上限。
-    private fun preferredFields(line: String): Array<String>? {
+    private fun parseFields(line: String): Array<String>? {
         val parts = line.split("|").map { it.trim() }
         if (parts.size !in 3..4) return null
         var value = parts[2]
@@ -112,11 +108,6 @@ object StatPayload {
             maximum = halves[1]
         }
         return arrayOf(parts[0], parts[1], value, maximum)
-    }
-
-    private fun legacyFields(line: String): Array<String>? {
-        val match = LEGACY.matchEntire(line) ?: return null
-        return arrayOf("", match.groupValues[1].trim(), match.groupValues[2], match.groupValues[3])
     }
 
     private fun number(raw: String): Double? {

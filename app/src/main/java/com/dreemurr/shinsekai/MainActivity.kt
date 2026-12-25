@@ -23,7 +23,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,26 +93,10 @@ private fun AppRoot() {
     )
     val navigator = remember { AppNavigator(state) }
 
-    // 新手引导状态：null=DataStore 未读出；ready 后只读一次现值判断老用户，不订阅会话列表避免整树重组。
+    // 新手引导状态：null=DataStore 未读出。
     val onboardingCompleted by container.settingsRepository.onboardingCompleted.collectAsStateWithLifecycle()
-    val ready by container.ready.collectAsStateWithLifecycle()
-    val hasExistingData = remember(ready) {
-        ready && (
-            container.sessionRepository.sessions.value.isNotEmpty() ||
-                container.characterRepository.characters.value.isNotEmpty() ||
-                container.voiceCardRepository.cards.value.isNotEmpty()
-            )
-    }
     var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
     var onboardingReplay by rememberSaveable { mutableStateOf(false) }
-
-    // 老用户（已有会话/角色/音色卡）升级后不打扰：静默标记引导已完成。
-    LaunchedEffect(ready, onboardingCompleted, hasExistingData, onboardingReplay) {
-        if (!onboardingReplay && ready && onboardingCompleted == false && hasExistingData) {
-            runCatching { container.settingsRepository.completeOnboarding() }
-                .onFailure { it.printStackTrace() }
-        }
-    }
 
     // 结束/跳过引导：先关界面，完成标记异步落盘；首次启动回会话页，重看留在当前 Tab。
     fun finishOnboarding() {
@@ -127,13 +110,12 @@ private fun AppRoot() {
         if (!fromReplay) state.topLevelRoute = SessionsRoute
     }
 
-    // 首启判定统一收敛到一个三态门，条件只写一份。
+    // 首启判定只看 DataStore 完成标记，收敛到一个三态门。
     val onboardingGate = when {
         onboardingDismissed -> OnboardingGate.Content
         onboardingReplay -> OnboardingGate.Onboarding
         onboardingCompleted == null -> OnboardingGate.Loading
-        onboardingCompleted == false && !ready -> OnboardingGate.Loading
-        onboardingCompleted == false && !hasExistingData -> OnboardingGate.Onboarding
+        onboardingCompleted == false -> OnboardingGate.Onboarding
         else -> OnboardingGate.Content
     }
 

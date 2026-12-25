@@ -1,6 +1,7 @@
 package com.dreemurr.shinsekai.character
 
 import com.dreemurr.shinsekai.core.ImportError
+import com.dreemurr.shinsekai.core.ZipPackageExtractor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,7 +11,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.InputStream
 import java.util.UUID
 
 // 只存内存；进程重启后 token 失效，启动时清理 staging。
@@ -44,12 +44,12 @@ class CharacterRepository(
         }
     }
 
-    // 包头探测、整包拷贝和流式回退需要重复打开同一来源。
+    // 接收调用方已暂存的 ZIP 文件；暂存包移入 staging 后随机访问解压。
     suspend fun import(
-        openStream: () -> InputStream,
+        staged: File,
         sourceFileName: String? = null,
     ): ImportOutcome = mutex.withLock {
-        withContext(io) { importLocked(openStream, sourceFileName) }
+        withContext(io) { importLocked(staged, sourceFileName) }
     }
 
     // Overwrite 沿用旧 id；KeepBoth 新建 id 并为名称加序号。
@@ -102,12 +102,15 @@ class CharacterRepository(
         return File(File(store.characterDir(id), dirName), fileName).takeIf { it.isFile }
     }
 
-    private fun importLocked(openStream: () -> InputStream, sourceFileName: String?): ImportOutcome {
+    private fun importLocked(staged: File, sourceFileName: String?): ImportOutcome {
         val token = UUID.randomUUID().toString()
         val stagingDir = store.stagingDir(token)
         val rawDir = File(stagingDir, "raw")
         return try {
-            val (raws, warnings) = CharacterYamlParser.parse(CharacterPackageReader.extract(openStream, rawDir))
+            val packageFile = ZipPackageExtractor.adoptStaged(staged, stagingDir)
+            val yamlBytes = CharacterPackageReader.extract(packageFile, rawDir)
+            packageFile.delete()
+            val (raws, warnings) = CharacterYamlParser.parse(yamlBytes)
             val existing = charactersByName()
             val conflicts = raws.mapNotNull { raw ->
                 existing[raw.name]?.let { Conflict(incomingName = raw.name, existingName = it.name) }

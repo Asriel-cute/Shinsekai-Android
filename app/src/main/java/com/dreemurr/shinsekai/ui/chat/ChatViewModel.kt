@@ -38,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,13 +129,9 @@ class ChatViewModel(
     private val _thinking = MutableStateFlow("")
     val thinking = _thinking.asStateFlow()
 
-    // 一次性提示（语音失败/缺译文汇总等）。
-    private val _toast = MutableStateFlow<String?>(null)
-    val toast: StateFlow<String?> = _toast.asStateFlow()
-
-    fun consumeToast() {
-        _toast.value = null
-    }
+    // 一次性提示事件（语音失败/缺译文、压缩结果等）；Channel 逐条送达不被合流覆盖。
+    private val _toast = Channel<String>(Channel.UNLIMITED)
+    val toast: Flow<String> = _toast.receiveAsFlow()
 
     // 错误留到队列播完后展示。
     private sealed interface Terminal {
@@ -230,8 +228,9 @@ class ChatViewModel(
     private var prefetchJob: Job? = null
     private var advanceJob: Job? = null
     private var dialogSeq = 0
-    private val ttsFailureMessages = LinkedHashSet<String>()
-    private val ttsMissingTranslationNames = LinkedHashSet<String>()
+    // 同轮已提示过的语音失败原因/缺译文角色，防止连续失败刷屏；首次发生当场弹窗。
+    private val notifiedTtsFailures = mutableSetOf<String>()
+    private val notifiedMissingTranslationNames = mutableSetOf<String>()
     private val ttsDir = File(container.appContext.cacheDir, "tts")
     private var lastCloudAudio: File? = null
 
@@ -545,20 +544,22 @@ class ChatViewModel(
                 val settings = container.settingsRepository.settings.value
                 val result = container.contextCompressor.compact(session, settings)
                 if (result == null) {
-                    _toast.value = container.appContext.getString(R.string.compress_too_few)
+                    _toast.trySend(container.appContext.getString(R.string.compress_too_few))
                 } else {
                     sessionRepo.applyCompaction(sessionId, result.summaryEntry, result.foldedCount)
                     refreshTokenEstimate()
-                    _toast.value = container.appContext.getString(
-                        R.string.compress_success_format,
-                        result.foldedCount,
+                    _toast.trySend(
+                        container.appContext.getString(
+                            R.string.compress_success_format,
+                            result.foldedCount,
+                        ),
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 e.printStackTrace()
-                _toast.value = container.appContext.getString(R.string.compress_failed)
+                _toast.trySend(container.appContext.getString(R.string.compress_failed))
             } finally {
                 _state.update { it.copy(compressing = false) }
             }
@@ -638,7 +639,6 @@ class ChatViewModel(
             Terminal.Done, Terminal.Stopped -> {
                 // 点击结算同样作废延迟中的自动推进，避免到点重复结算。
                 cancelAutoAdvance()
-                flushTtsNotices()
                 _state.update { it.copy(phase = Phase.WaitingInput) }
                 // 本轮含 CAMERA 请求：台词播空即等工具结果，直接发帧。
                 if (cameraRequested) {
@@ -648,7 +648,6 @@ class ChatViewModel(
             }
 
             is Terminal.Failed -> {
-                flushTtsNotices()
                 _state.update { it.copy(phase = Phase.Error, error = result.message) }
             }
 
@@ -656,42 +655,18 @@ class ChatViewModel(
         }
     }
 
-    // 队列播完后一次性提示本轮云语音失败/缺译文；不打断阅读，不进 Error。
-    private fun flushTtsNotices() {
-        if (ttsFailureMessages.isEmpty() && ttsMissingTranslationNames.isEmpty()) {
-            return
+    // 合成失败当场提示；同一轮内相同原因只弹一次。
+    private fun notifyTtsFailure(message: String) {
+        if (notifiedTtsFailures.add(message)) {
+            _toast.trySend(container.appContext.getString(R.string.chat_tts_failed_format, message))
         }
-        val notices = buildList {
-            if (ttsFailureMessages.isNotEmpty()) {
-                add(
-                    container.appContext.getString(
-                        R.string.chat_tts_failed_format,
-                        ttsFailureMessages.take(3).joinToString("；"),
-                    ),
-                )
-            }
-            if (ttsMissingTranslationNames.isNotEmpty()) {
-                add(
-                    container.appContext.getString(
-                        R.string.chat_tts_missing_translation_format,
-                        ttsMissingTranslationNames.take(3).joinToString("、"),
-                    ),
-                )
-            }
-        }
-        clearTtsNotices()
-        _toast.value = notices.joinToString("；")
-    }
-
-    private fun clearTtsNotices() {
-        ttsFailureMessages.clear()
-        ttsMissingTranslationNames.clear()
     }
 
     override fun onCleared() {
         typewriterJob?.cancel()
         advanceJob?.cancel()
         prefetchChannel.close()
+        _toast.close()
         val snapshot = _state.value
         chatRepo.cancel()
         when (snapshot.phase) {
@@ -823,7 +798,8 @@ class ChatViewModel(
         prefetchChannel.close()
         prefetchChannel = Channel(Channel.UNLIMITED)
         dialogSeq = 0
-        clearTtsNotices()
+        notifiedTtsFailures.clear()
+        notifiedMissingTranslationNames.clear()
         cleanTtsFiles() // 上一轮残留的合成音频不再可用
         queue.clear()
         enqueuedDialogs = 0
@@ -975,7 +951,14 @@ class ChatViewModel(
         // 朗读文本一律取 translate：ja/en 为译文、zh 为纯台词、Auto 为模型自判语言。
         val text = dialog.translate.trim()
         if (text.isEmpty()) {
-            ttsMissingTranslationNames.add(speaker.name)
+            if (notifiedMissingTranslationNames.add(speaker.name)) {
+                _toast.trySend(
+                    container.appContext.getString(
+                        R.string.chat_tts_missing_translation_format,
+                        speaker.name,
+                    ),
+                )
+            }
             return null
         }
         val job = CloudJob(
@@ -992,7 +975,7 @@ class ChatViewModel(
         return job
     }
 
-    // 串行消费预取队列：合成 → 落盘 → 完成对应 Deferred；失败记录待轮末汇总。
+    // 串行消费预取队列：合成 → 落盘 → 完成对应 Deferred；失败当场提示。
     private suspend fun consumePrefetch() {
         // 同一轮内按密文缓存明文 Key，避免每条台词都走 Keystore 解密。
         val apiKeys = mutableMapOf<String, String>()
@@ -1019,16 +1002,14 @@ class ChatViewModel(
                         if (saved) {
                             job.pending.complete(job.audioFile)
                         } else {
-                            ttsFailureMessages.add(
-                                container.appContext.getString(R.string.chat_tts_save_failed),
-                            )
+                            notifyTtsFailure(container.appContext.getString(R.string.chat_tts_save_failed))
                             job.audioFile.delete()
                             job.pending.complete(null)
                         }
                     }
 
                     is SynthResult.Failure -> {
-                        ttsFailureMessages.add(result.message)
+                        notifyTtsFailure(result.message)
                         job.audioFile.delete()
                         job.pending.complete(null)
                     }
@@ -1037,7 +1018,7 @@ class ChatViewModel(
                 throw e
             } catch (e: Exception) {
                 e.printStackTrace()
-                ttsFailureMessages.add(
+                notifyTtsFailure(
                     e.message?.takeIf { it.isNotBlank() }
                         ?: container.appContext.getString(R.string.chat_tts_unknown_error),
                 )
