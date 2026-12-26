@@ -113,6 +113,8 @@ class ChatViewModel(
         val pendingDraft: String? = null,
         // 视频会话：悬浮摄像头窗、画面变化/request_camera 请求发帧。
         val videoChat: Boolean = false,
+        // TEXT 会话的自动播放开关；VIDEO 不展示该开关，固定自动。
+        val autoPlay: Boolean = false,
         // 摄像头已启动（权限通过且控制器创建）。
         val cameraActive: Boolean = false,
     )
@@ -163,6 +165,9 @@ class ChatViewModel(
 
     // 视频会话状态：悬浮窗与画面请求仅在 VIDEO 会话生效。
     private var videoChat = false
+
+    // 自动推进：VIDEO 固定开启，TEXT 跟随会话 autoPlayEnabled；弹层切换即时生效。
+    private var autoAdvance = false
     private var cameraController: CameraController? = null
     private var cameraCooldownSeconds = 30
     private var lastFrameSentAt = 0L
@@ -220,8 +225,11 @@ class ChatViewModel(
     private var parsedAnyDialog = false
     private var streamJob: Job? = null
     private var typewriterJob: Job? = null
-    // 视频会话自动推进调度：语音播完或动态停留后进入下一条。
+    // 自动推进调度（视频会话与开启自动播放的 TEXT 会话）：语音播完或动态停留后进入下一条。
     private var autoAdvanceJob: Job? = null
+    // 当前台词的语音完成信号与跟随模式：自动播放中途打开时据此补调度，语义与始终开启一致。
+    private var lineVoiceDone: CompletableDeferred<Unit>? = null
+    private var lineFollowVoice = false
     private var compressJob: Job? = null
 
     // 云语音：流中全量串行预取，推进时等待就绪（展示前阻塞）。
@@ -287,6 +295,9 @@ class ChatViewModel(
         cloudTtsEnabled = session.cloudTtsEnabled
         playerCharacterId = session.playerCharacterId
         videoChat = session.chatType == ChatType.VIDEO
+        val nextAutoAdvance = videoChat || session.autoPlayEnabled
+        val autoAdvanceChanged = autoAdvance != nextAutoAdvance
+        autoAdvance = nextAutoAdvance
         sessionBackground = session.backgroundId
             ?.let { id -> backgroundRepo.backgrounds.value.firstOrNull { it.id == id } }
         statEnabled = session.statEnabled
@@ -299,10 +310,15 @@ class ChatViewModel(
                 playerName = playerName,
                 history = session.history,
                 videoChat = videoChat,
+                autoPlay = session.autoPlayEnabled,
                 // 开关关掉即下线对应展示，历史里的旧条目不再恢复。
                 stats = if (statEnabled) it.stats else emptyList(),
                 choices = if (choiceEnabled) it.choices else emptyList(),
             )
+        }
+        // 弹层切换即时生效：打开为当前台词补一次调度，关闭作废延迟中的调度。
+        if (autoAdvanceChanged) {
+            if (nextAutoAdvance) armAutoAdvance() else cancelAutoAdvance()
         }
     }
 
@@ -521,6 +537,11 @@ class ChatViewModel(
         _state.update { it.copy(choices = emptyList(), pendingDraft = text) }
     }
 
+    // 聊天页弹层快捷开关：落盘后经 sessions 流回到 applySession 生效。
+    fun setAutoPlay(enabled: Boolean) {
+        viewModelScope.launch { sessionRepo.setAutoPlay(sessionId, enabled) }
+    }
+
     fun requestCompress() {
         _state.update { it.copy(showCompressConfirm = true) }
     }
@@ -582,7 +603,7 @@ class ChatViewModel(
     // 截断/压缩后重放剩余历史，恢复最后一句、立绘记忆与场景/BGM 状态。
     private suspend fun restoreFromHistory() {
         // 历史被重写，旧自动推进调度一并作废。
-        cancelAutoAdvance()
+        resetAutoAdvance()
         spriteMemory.clear()
         terminal = null
         parsedAnyDialog = false
@@ -813,7 +834,7 @@ class ChatViewModel(
         cameraThoughtSignature = null
         cameraThinking = emptyList()
         _thinking.value = ""
-        cancelAutoAdvance()
+        resetAutoAdvance()
         _state.update {
             it.copy(
                 phase = Phase.Streaming,
@@ -852,10 +873,9 @@ class ChatViewModel(
                 streamedDialogs.add(event.dialog)
                 enqueueDialog(event.dialog)
                 val snapshot = _state.value
-                // 首条立即开播；队列空且打字/合成空闲时自动续播，合成等待期间绝不重复推进。
-                val idle = !snapshot.typing && !snapshot.synthesizing
+                // 首条立即开播；队列空且播放真正空闲（无打字/合成/待执行调度，不打断自动停留）时自动续播。
                 if ((snapshot.phase == Phase.Streaming && !snapshot.synthesizing) ||
-                    (snapshot.queueSize == 0 && idle)
+                    (snapshot.queueSize == 0 && playbackIdle())
                 ) {
                     advanceInternal()
                 } else {
@@ -890,6 +910,8 @@ class ChatViewModel(
                     cameraRequested = false
                     _state.update { it.copy(phase = Phase.WaitingInput) }
                     sendCameraFrame(respectCooldown = false)
+                } else {
+                    settleAutoIfIdle()
                 }
             }
 
@@ -897,6 +919,7 @@ class ChatViewModel(
                 terminal = Terminal.Failed(event.message)
                 persistAssistant(event.rawText, complete = false)
                 finishStream(if (parsedAnyDialog) null else event.message)
+                settleAutoIfIdle()
             }
 
             is ChatStreamEvent.Cancelled -> {
@@ -1061,6 +1084,13 @@ class ChatViewModel(
         autoAdvanceJob = null
     }
 
+    // 新一轮与历史重写同时清空当前台词的语音信号，避免补调度引用旧台词。
+    private fun resetAutoAdvance() {
+        cancelAutoAdvance()
+        lineVoiceDone = null
+        lineFollowVoice = false
+    }
+
     // 播放是否真正空闲：无打字/合成，且无待执行的推进与自动推进调度。
     private fun playbackIdle(): Boolean {
         val snapshot = _state.value
@@ -1097,16 +1127,16 @@ class ChatViewModel(
             // 展示前阻塞：等待该条云语音就绪（通常预取已完成，等待为零）。
             val audio = cloud?.pending?.await()
             _state.update { it.copy(synthesizing = false) }
-            // 语音完成信号须预创建（本地录音与云音频两处回调只负责 complete），无语音时由调度方丢弃。
-            val voiceDone = if (videoChat) CompletableDeferred<Unit>() else null
-            fun voiceCompleted(): (() -> Unit)? = voiceDone?.let { d -> { d.complete(Unit) } }
+            // 语音完成信号始终预创建（本地录音与云音频两处回调只负责 complete），是否调度由自动推进决定。
+            val voiceDone = CompletableDeferred<Unit>()
+            val voiceCompleted: () -> Unit = { voiceDone.complete(Unit) }
             val applied = applyDialog(
                 item.dialog,
                 _state.value.sprite,
                 playVoice = true,
                 boundCard = item.boundCard,
                 suppressLocalVoice = item.suppressLocalVoice,
-                onVoiceCompletion = voiceCompleted(),
+                onVoiceCompletion = voiceCompleted,
             )
             _state.update {
                 it.copy(
@@ -1121,17 +1151,33 @@ class ChatViewModel(
             startTypewriter(applied.line.speech)
             if (audio != null) {
                 // 云音频原样播放（不套角色语速/音量）；先切歌再删上一条文件。
-                voicePlayer.play(audio, 1f, 1f, voiceCompleted())
+                voicePlayer.play(audio, 1f, 1f, voiceCompleted)
                 lastCloudAudio?.delete()
                 lastCloudAudio = audio
             }
-            if (videoChat) {
-                // 确有语音（云音频或本地录音）才等待播完，否则信号无持有者会被直接丢弃。
-                val waitVoice = voiceDone?.takeIf { audio != null || applied.voiceStarted }
-                // 云语音念的就是台词，播完加尾停即推进；本地录音与纯文字仍按字数停留。
-                scheduleAutoAdvance(applied.line.speech, waitVoice, followVoice = audio != null)
-            }
+            // 确有语音（云音频或本地录音）才等待播完，否则信号无持有者会被直接丢弃。
+            lineVoiceDone = voiceDone.takeIf { audio != null || applied.voiceStarted }
+            lineFollowVoice = audio != null
+            // 云语音念的就是台词，播完加尾停即推进；本地录音与纯文字仍按字数停留。
+            if (autoAdvance) scheduleAutoAdvance(applied.line.speech, lineVoiceDone, followVoice = lineFollowVoice)
         }
+    }
+
+    // 自动播放中途打开：当前台词已在屏且无调度时按既有语音信号补一次调度，与始终开启语义一致。
+    private fun armAutoAdvance() {
+        if (advanceJob?.isActive == true || autoAdvanceJob?.isActive == true) return
+        val snapshot = _state.value
+        if (snapshot.phase != Phase.Playing) return
+        val speech = snapshot.line?.speech ?: return
+        scheduleAutoAdvance(speech, lineVoiceDone, followVoice = lineFollowVoice)
+    }
+
+    // 自动播放：流终止时若无待执行调度（末条停留已提前结束）则按点击语义自动结算；错误态留给用户。
+    private fun settleAutoIfIdle() {
+        if (!autoAdvance || queue.isNotEmpty()) return
+        if (_state.value.phase == Phase.Error) return
+        if (!playbackIdle()) return
+        onBoxTap()
     }
 
     // 跟随云语音时等播完加尾停（且打字已结束）；本地录音/纯文字等播完与字数停留的较晚者；点击/打断统一取消。
@@ -1323,7 +1369,7 @@ class ChatViewModel(
         // 单逻辑轮（含 CAMERA 续跑）画面请求上限；超限的调用静默忽略。
         private const val MAX_CAMERA_PER_TURN = 3
 
-        // 视频会话云语音播完后的尾停：台词跟随语音推进，不再叠加字数停留。
+        // 自动播放跟随云语音时的尾停：台词跟随语音推进，不再叠加字数停留。
         private const val VOICE_TAIL_MILLIS = 500L
 
         // 思维链展示只保留最近这些字符，限制单次文本重排规模。

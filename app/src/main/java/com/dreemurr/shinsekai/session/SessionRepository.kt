@@ -197,6 +197,10 @@ class SessionRepository(
 
     suspend fun rename(id: String, title: String): ChatSession? = update(id) { it.copy(title = title) }
 
+    // 聊天页弹层快捷开关：只改自动播放，不重生成 system 快照、不动 history。
+    suspend fun setAutoPlay(id: String, enabled: Boolean): ChatSession? =
+        update(id) { it.copy(autoPlayEnabled = enabled) }
+
     suspend fun appendEntry(id: String, entry: SessionEntry): ChatSession? =
         update(id) { it.copy(history = it.history + entry) }
 

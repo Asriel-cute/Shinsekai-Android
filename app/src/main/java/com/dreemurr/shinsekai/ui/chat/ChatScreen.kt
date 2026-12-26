@@ -66,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -337,6 +338,8 @@ fun ChatScreen(
         ModalBottomSheet(onDismissRequest = { showChatSettings = false }) {
             ChatSettingsSheetContent(
                 videoChat = state.videoChat,
+                autoPlay = state.autoPlay,
+                onAutoPlayChange = vm::setAutoPlay,
                 onPreviewVolume = vm::previewBgmVolume,
                 onVolumeSettled = vm::setBgmVolume,
                 onCooldownSettled = vm::setCameraCooldown,
@@ -702,10 +705,12 @@ private fun ChoiceOverlay(
     }
 }
 
-// 聊天页设置：全局 BGM 音量拖动实时试听；视频会话追加阈值与冷却滑条，均松手落盘。
+// 聊天页设置：TEXT 会话提供自动播放开关；全局 BGM 音量拖动实时试听；视频会话追加阈值与冷却滑条，均松手落盘。
 @Composable
 private fun ChatSettingsSheetContent(
     videoChat: Boolean,
+    autoPlay: Boolean,
+    onAutoPlayChange: (Boolean) -> Unit,
     onPreviewVolume: (Float) -> Unit,
     onVolumeSettled: (Float) -> Unit,
     onCooldownSettled: (Int) -> Unit,
@@ -728,6 +733,30 @@ private fun ChatSettingsSheetContent(
             stringResource(R.string.chat_settings),
             style = MaterialTheme.typography.titleMedium,
         )
+        // 视频会话固定自动推进，不提供开关。
+        if (!videoChat) {
+            // 落盘往返期间先显示所选值，防 Switch 停在旧值与连点重发同值；回写一致才清待定值。
+            var pendingAutoPlay by remember { mutableStateOf<Boolean?>(null) }
+            LaunchedEffect(autoPlay) { if (pendingAutoPlay == autoPlay) pendingAutoPlay = null }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.chat_settings_auto_play),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = pendingAutoPlay ?: autoPlay,
+                    onCheckedChange = {
+                        pendingAutoPlay = it
+                        onAutoPlayChange(it)
+                    },
+                )
+            }
+        }
         Spacer(Modifier.height(20.dp))
         Row(
             Modifier.fillMaxWidth(),

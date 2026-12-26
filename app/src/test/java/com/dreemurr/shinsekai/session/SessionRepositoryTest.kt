@@ -61,6 +61,7 @@ class SessionRepositoryTest {
         assertNull(s.playerCharacterId)
         assertEquals(mapOf("c1" to "ja"), s.voiceLanguages)
         assertTrue(s.cloudTtsEnabled)
+        assertFalse(s.autoPlayEnabled)
         assertFalse(s.statEnabled)
         assertFalse(s.choiceEnabled)
         assertNull(s.backgroundId)
@@ -112,18 +113,28 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun loadSortsByUpdatedAtAndSkipsBrokenFiles() = runTest {
+    fun loadSortsSkipsBrokenAndFillsLegacyDefaults() = runTest {
         rootDir.mkdirs()
         File(rootDir, "newer.json").writeText(appJson.encodeToString(ChatSession.serializer(), chatSession("newer", updatedAt = 20)))
         File(rootDir, "older.json").writeText(appJson.encodeToString(ChatSession.serializer(), chatSession("older", updatedAt = 10)))
         File(rootDir, "broken.json").writeText("{broken")
         File(rootDir, "missing.json").writeText("""{"id":"x"}""")
+        // 视频聊天/数值/选项/自动播放上线前的老存档：缺的字段按默认值加载，不丢弃。
+        File(rootDir, "legacy.json").writeText(
+            """{"id":"legacy","title":"legacy","characterIds":["c1"],"cloudTtsEnabled":true,"scenario":"","history":[{"role":"system","content":"sys"}],"createdAt":1,"updatedAt":30}""",
+        )
         File(rootDir, "notes.txt").writeText("ignored")
         File(rootDir, "cam").mkdirs()
 
         val repo = newRepo()
         repo.load()
-        assertEquals(listOf("newer", "older"), repo.sessions.value.map { it.id })
+        val sessions = repo.sessions.value
+        assertEquals(listOf("legacy", "newer", "older"), sessions.map { it.id })
+        val legacy = sessions.first()
+        assertEquals(ChatType.TEXT, legacy.chatType)
+        assertFalse(legacy.statEnabled)
+        assertFalse(legacy.choiceEnabled)
+        assertFalse(legacy.autoPlayEnabled)
     }
 
     @Test
@@ -185,6 +196,41 @@ class SessionRepositoryTest {
         assertEquals(updated, repo.sessions.value.single())
         assertTrue(updated.updatedAt >= s.updatedAt)
         assertNull(repo.updateSetup("missing", listOf(c1), scenario = ""))
+    }
+
+    @Test
+    fun updateSetupKeepsAutoPlayToggle() = runTest {
+        val repo = newRepo()
+        repo.load()
+        val s = repo.create(listOf(character("c1", "甲")), scenario = "")
+        repo.setAutoPlay(s.id, true)
+
+        val updated = repo.updateSetup(s.id, listOf(character("c1", "甲")), scenario = "新场景")!!
+        assertTrue(updated.autoPlayEnabled)
+        assertEquals(1, updated.history.size)
+        assertEquals(updated, repo.sessions.value.single())
+    }
+
+    @Test
+    fun setAutoPlayPersistsWithoutTouchingHistoryOrSystem() = runTest {
+        val repo = newRepo()
+        repo.load()
+        val s = repo.create(listOf(character("c1", "甲")), scenario = "场景")
+        repo.appendAssistantResult(s.id, encode(Dialog(name = "甲", speech = "嗯")), complete = true)
+        val before = repo.sessions.value.single()
+
+        val enabled = repo.setAutoPlay(s.id, true)!!
+        assertTrue(enabled.autoPlayEnabled)
+        assertEquals(before.history, enabled.history)
+        assertEquals(enabled, repo.sessions.value.single())
+        val persisted = appJson.decodeFromString(
+            ChatSession.serializer(),
+            File(rootDir, "${s.id}.json").readText(),
+        )
+        assertTrue(persisted.autoPlayEnabled)
+
+        assertFalse(repo.setAutoPlay(s.id, false)!!.autoPlayEnabled)
+        assertNull(repo.setAutoPlay("missing", true))
     }
 
     @Test

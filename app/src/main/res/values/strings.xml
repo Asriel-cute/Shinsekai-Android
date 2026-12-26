@@ -115,6 +115,7 @@
     <string name="chat_tts_save_failed">音频保存失败</string>
     <string name="chat_tts_unknown_error">未知错误</string>
     <string name="chat_settings">聊天设置</string>
+    <string name="chat_settings_auto_play">自动播放台词</string>
     <string name="chat_settings_bgm_volume">背景音乐音量</string>
     <string name="chat_settings_volume_percent_format">%1$d%%</string>
     <string name="chat_settings_camera_threshold">画面变化阈值</string>

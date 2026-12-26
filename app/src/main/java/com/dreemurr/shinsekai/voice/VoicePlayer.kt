@@ -8,7 +8,7 @@ import java.io.File
 class VoicePlayer {
     private var player: MediaPlayer? = null
 
-    // onCompletion 在完成/出错/启动失败时触发一次（completeOnce 防重），供视频会话自动推进。
+    // onCompletion 在完成/出错/启动失败时触发一次（completeOnce 防重），供自动推进等待播完。
     fun play(file: File, speed: Float, volume: Float, onCompletion: (() -> Unit)? = null) {
         stop()
         var completed = false

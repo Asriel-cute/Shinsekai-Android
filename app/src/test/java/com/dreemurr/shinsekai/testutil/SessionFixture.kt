@@ -18,6 +18,7 @@ fun chatSession(
     playerCharacterId = null,
     voiceLanguages = emptyMap(),
     cloudTtsEnabled = true,
+    autoPlayEnabled = false,
     statEnabled = false,
     choiceEnabled = false,
     backgroundId = null,
