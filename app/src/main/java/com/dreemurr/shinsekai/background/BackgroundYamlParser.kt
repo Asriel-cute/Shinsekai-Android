@@ -64,10 +64,10 @@ internal object BackgroundYamlParser {
         return backgrounds to warnings
     }
 
-    // 接受 map（取 path 键）或路径标量，保持条目顺序与数量。
+    // 接受 map（取 path 键）或路径标量，保持条目顺序与数量；空路径/无效条目留 null 占位，不删项不重排。
     private fun parsePathList(item: YamlMap, key: String): List<String?> {
         val list = item.node(key) as? YamlList ?: return emptyList()
-        return list.items.mapNotNull { entry ->
+        return list.items.map { entry ->
             when (val node = entry.unwrap()) {
                 is YamlMap -> packagePathBasename(node.str("path").orEmpty())
                 is YamlScalar -> packagePathBasename(node.content)

@@ -33,8 +33,11 @@ sealed interface UpdateCheckResult {
     data class Failure(val message: String) : UpdateCheckResult
 }
 
-// 检查更新：GET 下载页 HTML，正则提取手动维护区两个变量比较版本；服务器侧零改动，发版仍是覆盖 APK + 改 APP_VERSION。
-class UpdateRepository {
+// 检查更新：GET 下载页 HTML 解析 APP_VERSION/APK_URL 比较版本（发版仍是覆盖 APK + 改常量）；pageUrl/localVersion 仅测试注入，默认官方地址与 BuildConfig 版本。
+class UpdateRepository(
+    private val pageUrl: String = PAGE_URL,
+    private val localVersion: String = BuildConfig.VERSION_NAME,
+) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -43,7 +46,7 @@ class UpdateRepository {
 
     suspend fun checkForUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
         try {
-            val request = Request.Builder().url(PAGE_URL).build()
+            val request = Request.Builder().url(pageUrl).build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     UpdateCheckResult.Failure("服务器响应异常（HTTP ${response.code}）")
@@ -70,14 +73,14 @@ class UpdateRepository {
             ?: return UpdateCheckResult.Failure("版本信息解析失败")
         val server = parseVersion(serverRaw)
             ?: return UpdateCheckResult.Failure("服务器版本格式错误")
-        val local = parseVersion(BuildConfig.VERSION_NAME)
+        val local = parseVersion(localVersion)
             ?: return UpdateCheckResult.Failure("本机版本格式错误")
         if (!isNewer(server, local)) return UpdateCheckResult.UpToDate
 
         // APK_URL 是页面相对路径，按页面地址解析成绝对直链；解析失败回退固定路径。
         val apkUrl = APK_URL_REGEX.find(html)?.groupValues?.get(1) ?: DEFAULT_APK_PATH
-        val downloadUrl = runCatching { URI(PAGE_URL).resolve(apkUrl).toString() }
-            .getOrDefault(PAGE_URL + DEFAULT_APK_PATH)
+        val downloadUrl = runCatching { URI(pageUrl).resolve(apkUrl).toString() }
+            .getOrDefault(pageUrl + DEFAULT_APK_PATH)
         return UpdateCheckResult.Latest(serverRaw, downloadUrl)
     }
 

@@ -4,15 +4,12 @@ import com.dreemurr.shinsekai.background.Background
 import com.dreemurr.shinsekai.character.Character
 import com.dreemurr.shinsekai.chat.CAMERA_TOOL_NAME
 import com.dreemurr.shinsekai.chat.CAMERA_TOOL_RESULT
-import com.dreemurr.shinsekai.chat.CHOICE_MARKER_NAME
-import com.dreemurr.shinsekai.chat.DialogJsonParser
+import com.dreemurr.shinsekai.chat.Dialog
 import com.dreemurr.shinsekai.chat.InputItem
 import com.dreemurr.shinsekai.chat.InputType
-import com.dreemurr.shinsekai.chat.PresentationKind
 import com.dreemurr.shinsekai.chat.Role
-import com.dreemurr.shinsekai.chat.STAT_MARKER_NAME
 import com.dreemurr.shinsekai.chat.ThinkingPart
-import com.dreemurr.shinsekai.chat.presentationKind
+import com.dreemurr.shinsekai.chat.TokenEstimator
 import com.dreemurr.shinsekai.template.TemplateGenerator
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.IdentityHashMap
 import java.util.UUID
 
 // 单写 Mutex 保护；写盘成功后才更新内存状态。
@@ -32,6 +30,7 @@ class SessionRepository(
 ) {
     private val store = SessionStore(rootDir)
     private val mutex = Mutex()
+    private val derivations = SessionDerivations()
 
     private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
     val sessions: StateFlow<List<ChatSession>> = _sessions.asStateFlow()
@@ -41,6 +40,7 @@ class SessionRepository(
         withContext(io) {
             store.ensureLayout()
             _sessions.value = store.loadAll()
+            derivations.clear()
         }
     }
 
@@ -183,10 +183,12 @@ class SessionRepository(
 
     suspend fun delete(id: String): Boolean = mutex.withLock {
         withContext(io) {
+            val removed = _sessions.value.firstOrNull { it.id == id }
             val deleted = store.delete(id)
             if (deleted) {
                 // 连带清理摄像头帧目录；失败仅记录，不影响会话删除。
                 camDir(id).deleteRecursively()
+                removed?.let { derivations.evictAll(it.history) }
                 _sessions.value = _sessions.value.filterNot { it.id == id }
             }
             deleted
@@ -234,31 +236,32 @@ class SessionRepository(
         }
     }
 
-    // 续跑展开的工具配对与思考块仅本次请求生效、不落盘，后续回合按普通消息序列化；全历史解析较贵，统一切 Default。
+    // 进入请求的一条条目与其 token（文本走派生缓存，图像仅最近一帧计入）；续跑配对在 buildInput 里另加。
+    private class RequestItem(val input: InputItem, val tokens: Int)
+
+    // 请求组装与 token 估算共用此遍历，最近一帧规则只有这一处。
+    private fun requestItems(session: ChatSession): List<RequestItem> {
+        val lastImageIndex = session.history.indexOfLast { it.complete && it.image != null }
+        return session.history.mapIndexedNotNull { index, entry ->
+            val prepared = derivations.prepared(entry, session.statEnabled, session.choiceEnabled)
+                ?: return@mapIndexedNotNull null
+            val imagePath = entry.image?.takeIf { index == lastImageIndex }
+                ?.let { name -> File(camDir(session.id), name).absolutePath }
+            RequestItem(
+                input = InputItem(role = entry.role, content = prepared.text, imagePath = imagePath),
+                tokens = prepared.tokens + if (imagePath != null) TokenEstimator.IMAGE_TOKENS else 0,
+            )
+        }
+    }
+
+    // 续跑展开的工具配对与思考块仅本次请求生效、不落盘，后续回合按普通消息序列化；剥离与解析走条目级缓存，组装仍切 Default。
     suspend fun buildInput(
         session: ChatSession,
         cameraContinuation: Boolean = false,
         cameraThoughtSignature: String? = null,
         cameraThinking: List<ThinkingPart> = emptyList(),
     ): List<InputItem> = withContext(Dispatchers.Default) {
-        val lastImageIndex = session.history.indexOfLast { it.complete && it.image != null }
-        val items = session.history.mapIndexedNotNull { index, entry ->
-            if (!entry.complete) return@mapIndexedNotNull null
-            val content = if (entry.role == Role.assistant) {
-                stripPresentationDialogs(entry.content, session.statEnabled, session.choiceEnabled)
-            } else {
-                entry.content
-            }
-            if (content.isEmpty()) return@mapIndexedNotNull null
-            val imagePath = entry.image?.takeIf { index == lastImageIndex }
-                ?.let { name -> File(camDir(session.id), name).absolutePath }
-            val text = if (entry.role == Role.user && entry.statusContext != null) {
-                entry.statusContext + "\n\n" + content
-            } else {
-                content
-            }
-            InputItem(role = entry.role, content = text, imagePath = imagePath)
-        }.toMutableList()
+        val items = requestItems(session).map { it.input }.toMutableList()
         if (cameraContinuation) {
             val last = items.lastOrNull()
             if (last != null && last.role == Role.user && last.imagePath != null) {
@@ -290,31 +293,23 @@ class SessionRepository(
         items
     }
 
-    // 与上游一致保留模型写的展示条目做格式强化（剥掉模型会逐渐不再输出）；只剥已关闭的 STAT/CHOICE，全剥返回空串、无可剥保持原文。
-    private fun stripPresentationDialogs(
-        content: String,
-        statEnabled: Boolean,
-        choiceEnabled: Boolean,
-    ): String {
-        // 原文预筛（剥离规则的超集）：带引号匹配排除台词正文里的同名词，避免每轮白解析；误命中只是多解析一条。
-        val maybeStat = !statEnabled && content.containsQuoted(STAT_MARKER_NAME)
-        val maybeChoice = !choiceEnabled && content.containsQuoted(CHOICE_MARKER_NAME)
-        if (!maybeStat && !maybeChoice) return content
-        val dialogs = DialogJsonParser.parseAll(content)
-        val kept = dialogs.filterNot { dialog ->
-            when (presentationKind(dialog.name)) {
-                PresentationKind.Stat -> !statEnabled
-                PresentationKind.Choice -> !choiceEnabled
-                else -> false
-            }
-        }
-        if (kept.size == dialogs.size) return content
-        if (kept.isEmpty()) return ""
-        return DialogJsonParser.encode(kept)
+    // token 估算与请求组装同源，文本估算走条目级缓存求和；冷缓存首次解析切 Default 避免阻塞主线程。
+    suspend fun estimateTokens(session: ChatSession): Int = withContext(Dispatchers.Default) {
+        requestItems(session).sumOf { it.tokens }
     }
 
-    // 解析器只认双引号字段，保留名命中时原文里必有 "名字" 这一段。
-    private fun String.containsQuoted(name: String): Boolean = contains("\"$name\"")
+    // assistant 条目的解析结果走派生缓存：回放、记录面板与列表预览共用同一次解析。
+    fun dialogsOf(entry: SessionEntry): List<Dialog> = derivations.dialogs(entry)
+
+    // 列表预览最后一条完整消息；assistant 取最后一句台词，解析走条目缓存。
+    fun previewOf(session: ChatSession): String {
+        val last = session.history.lastOrNull { it.complete && it.role != Role.system } ?: return ""
+        return when (last.role) {
+            Role.user -> last.content
+            Role.assistant -> dialogsOf(last).lastOrNull()?.speech.orEmpty()
+            Role.system -> ""
+        }
+    }
 
     // 主控至少要有对手戏角色且在选角内；失效按未设置处理。视频会话与主控规则互斥，固定为空。
     private fun normalizePlayerId(
@@ -336,6 +331,14 @@ class SessionRepository(
     // 摄像头帧目录与 sessions/{id}.json 同级，不干扰 *.json 扫描。
     private fun camDir(sessionId: String) = File(rootDir, "cam/$sessionId")
 
+    // 历史变更后清理被移除条目实例的派生缓存；复用未变的列表（如重命名）直接跳过。
+    private fun pruneDerivations(previous: List<SessionEntry>, updated: List<SessionEntry>) {
+        if (updated === previous) return
+        val kept = IdentityHashMap<SessionEntry, Unit>(updated.size)
+        for (entry in updated) kept[entry] = Unit
+        derivations.evictAll(previous.filter { !kept.containsKey(it) })
+    }
+
     private suspend fun update(
         id: String,
         transform: (ChatSession) -> ChatSession,
@@ -344,6 +347,7 @@ class SessionRepository(
             val current = _sessions.value.firstOrNull { it.id == id } ?: return@withContext null
             val updated = transform(current).copy(updatedAt = System.currentTimeMillis())
             store.write(updated)
+            pruneDerivations(current.history, updated.history)
             _sessions.value = _sessions.value
                 .map { if (it.id == id) updated else it }
                 .sortedByDescending { it.updatedAt }

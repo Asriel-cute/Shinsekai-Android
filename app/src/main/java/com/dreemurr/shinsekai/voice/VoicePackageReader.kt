@@ -45,7 +45,8 @@ object VoicePackageReader {
         val manifest = zip.getEntry(MANIFEST) ?: return VoicePackageResult.Failure("语音包缺少 manifest.json")
         val manifestText = zip.getInputStream(manifest).bufferedReader(Charsets.UTF_8).readText()
         return assemble(manifestText) { path ->
-            extract(zip.getEntry(entryKey(path)), zip, outDir)
+            // 未给路径（缺键或空串）时不查条目，ZipFile.getEntry(null) 会抛 NPE。
+            extract(entryKey(path)?.let(zip::getEntry), zip, outDir)
         }
     }
 

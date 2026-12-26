@@ -1,6 +1,5 @@
 package com.dreemurr.shinsekai.chat
 
-import android.util.Base64
 import com.dreemurr.shinsekai.core.normalizeBaseUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +24,7 @@ import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 // 终止事件携带 LLM 原文，供完整或残片落盘。
@@ -345,7 +345,7 @@ class ChatRepository {
     private fun resolveImage(item: InputItem): InputItem {
         val path = item.imagePath ?: return item
         val base64 = runCatching {
-            Base64.encodeToString(File(path).readBytes(), Base64.NO_WRAP)
+            Base64.getEncoder().encodeToString(File(path).readBytes())
         }.getOrNull() ?: return item
         return item.copy(imageBase64 = base64)
     }

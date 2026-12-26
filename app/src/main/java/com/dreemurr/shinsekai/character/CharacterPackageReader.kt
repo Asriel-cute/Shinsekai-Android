@@ -1,5 +1,6 @@
 package com.dreemurr.shinsekai.character
 
+import com.dreemurr.shinsekai.core.CHARACTER_YAML_NAME
 import com.dreemurr.shinsekai.core.ZipPackageException
 import com.dreemurr.shinsekai.core.ZipPackageExtractor
 import com.dreemurr.shinsekai.core.ZipPackageSpec
@@ -10,7 +11,7 @@ internal object CharacterPackageReader {
 
     private val spec = ZipPackageSpec(
         label = "角色包",
-        yamlName = "character.yaml",
+        yamlName = CHARACTER_YAML_NAME,
         assetDirs = listOf("sprites/", "speech/"),
     )
 

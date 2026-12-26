@@ -7,7 +7,7 @@ object TokenEstimator {
     private const val ENTRY_OVERHEAD = 4
 
     // 摄像头帧按视觉 token 粗估，仅影响提示与展示，不追求精确。
-    private const val IMAGE_TOKENS = 800
+    const val IMAGE_TOKENS = 800
 
     fun estimate(text: String): Int {
         var units = 0.0
@@ -15,9 +15,8 @@ object TokenEstimator {
         return units.roundToInt()
     }
 
-    fun estimate(items: List<InputItem>): Int = items.sumOf {
-        ENTRY_OVERHEAD + estimate(it.content) + if (it.imageBase64 != null || it.imagePath != null) IMAGE_TOKENS else 0
-    }
+    // 单条进入请求的文本估算（含条目开销、不含图像）；图像 token 由请求组装处按最近一帧计入。
+    fun entryTokens(text: String): Int = ENTRY_OVERHEAD + estimate(text)
 
     private fun weight(code: Int): Double = when (code) {
         in 0x3040..0x30FF, in 0x31F0..0x31FF, // 假名

@@ -112,7 +112,6 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.dreemurr.shinsekai.R
 import com.dreemurr.shinsekai.chat.ContextCompressor
-import com.dreemurr.shinsekai.chat.DialogJsonParser
 import com.dreemurr.shinsekai.chat.PresentationKind
 import com.dreemurr.shinsekai.chat.Role
 import com.dreemurr.shinsekai.chat.StatItem
@@ -1426,9 +1425,10 @@ private fun RecordEntryItem(entry: SessionEntry, userLabel: String, onRewind: ()
         }
 
         entry.role == Role.assistant -> {
-            // 展示条目里只有 CHOICE 属于用户可见内容；解析、拆选项与拼接一次做完，重组不重算。
+            // 展示条目里只有 CHOICE 属于用户可见内容；解析走会话仓库的条目缓存，拆选项与拼接重组不重算。
+            val sessionRepository = LocalAppContainer.current.sessionRepository
             val rows = remember(entry) {
-                DialogJsonParser.parseAll(entry.content).mapNotNull { dialog ->
+                sessionRepository.dialogsOf(entry).mapNotNull { dialog ->
                     when (presentationKind(dialog.name)) {
                         PresentationKind.Choice -> choiceOptions(dialog.speech)
                             .takeIf { it.isNotEmpty() }

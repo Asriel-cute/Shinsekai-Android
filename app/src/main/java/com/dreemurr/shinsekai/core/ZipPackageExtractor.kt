@@ -6,6 +6,10 @@ import java.io.InputStream
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
+// 两类包根目录 yaml 名：类型嗅探与各自 Reader 共用。
+internal const val CHARACTER_YAML_NAME = "character.yaml"
+internal const val BACKGROUND_YAML_NAME = "background.yaml"
+
 // 角色包/背景包共用的 ZIP 解包配置：yaml 名、素材目录与错误文案前缀。
 internal class ZipPackageSpec(
     val label: String,
@@ -89,6 +93,28 @@ internal object ZipPackageExtractor {
             throw ZipPackageException(ImportError.BrokenArchive, "${spec.label}读取失败: ${e.message}", e)
         } catch (e: IOException) {
             throw ZipPackageException(ImportError.Io, "${spec.label}读取失败: ${e.message}", e)
+        }
+    }
+
+    // 导入类型嗅探：扩展名优先，无法判断时只扫 ZipFile 中央目录条目名，根目录 yaml 决定类型，不解压任何数据。
+    fun sniffBackground(staged: File, name: String?): Boolean {
+        if (name != null && name.endsWith(".char", ignoreCase = true)) return false
+        if (name != null && name.endsWith(".bg", ignoreCase = true)) return true
+        return try {
+            ZipFile(staged).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val path = normalizeEntryPath(entries.nextElement().name) ?: continue
+                    when {
+                        path.equals(BACKGROUND_YAML_NAME, ignoreCase = true) -> return true
+                        path.equals(CHARACTER_YAML_NAME, ignoreCase = true) -> return false
+                    }
+                }
+            }
+            false // 无根 yaml 时走角色导入，由其报出具体错误。
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
         }
     }
 

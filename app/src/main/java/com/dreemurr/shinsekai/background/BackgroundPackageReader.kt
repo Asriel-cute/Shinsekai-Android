@@ -1,5 +1,6 @@
 package com.dreemurr.shinsekai.background
 
+import com.dreemurr.shinsekai.core.BACKGROUND_YAML_NAME
 import com.dreemurr.shinsekai.core.ZipPackageException
 import com.dreemurr.shinsekai.core.ZipPackageExtractor
 import com.dreemurr.shinsekai.core.ZipPackageSpec
@@ -10,7 +11,7 @@ internal object BackgroundPackageReader {
 
     private val spec = ZipPackageSpec(
         label = "背景包",
-        yamlName = "background.yaml",
+        yamlName = BACKGROUND_YAML_NAME,
         assetDirs = listOf("sprites/", "bgm/"),
     )
 

@@ -17,7 +17,6 @@ import com.dreemurr.shinsekai.chat.Role
 import com.dreemurr.shinsekai.chat.StatItem
 import com.dreemurr.shinsekai.chat.StatPayload
 import com.dreemurr.shinsekai.chat.ThinkingPart
-import com.dreemurr.shinsekai.chat.TokenEstimator
 import com.dreemurr.shinsekai.chat.choiceOptions
 import com.dreemurr.shinsekai.chat.hasContent
 import com.dreemurr.shinsekai.chat.presentationKind
@@ -214,6 +213,8 @@ class ChatViewModel(
     // 打断播放判定：本轮已入队与已真正上屏的 dialog 数，两者差值即未播内容。
     private var enqueuedDialogs = 0
     private val playedDialogs = mutableListOf<Dialog>()
+    // 本轮流上已解析的有效 dialog，与仓库 rawBuffer 同源、工具命中后同时停止；成功轮落盘直接重编码，不再解析原文。
+    private val streamedDialogs = mutableListOf<Dialog>()
     private val spriteMemory = mutableMapOf<String, Int>()
     private var terminal: Terminal? = null
     private var parsedAnyDialog = false
@@ -280,7 +281,7 @@ class ChatViewModel(
         }
     }
 
-    // 同步会话级字段与派生状态；token 估算较贵，只在回合结束/回溯/压缩节点重算。
+    // 同步会话级字段与派生状态；token 估算只走缓存，在回合结束/回溯/压缩节点重算。
     private fun applySession(session: ChatSession) {
         sessionVoiceLanguages = session.voiceLanguages
         cloudTtsEnabled = session.cloudTtsEnabled
@@ -309,12 +310,10 @@ class ChatViewModel(
     private fun currentSession(): ChatSession? =
         sessionRepo.sessions.value.firstOrNull { it.id == sessionId }
 
-    // 仅在进入页面/回溯/压缩/回合结束时调用；全历史解析与逐字符估算较贵，放 Default 避免阻塞主线程。
+    // 仅在进入页面/回溯/压缩/回合结束时调用；估算与请求组装同源，冷缓存首次解析由仓库切 Default。
     private suspend fun refreshTokenEstimate() {
         val session = currentSession() ?: return
-        val estimate = withContext(Dispatchers.Default) {
-            TokenEstimator.estimate(sessionRepo.buildInput(session))
-        }
+        val estimate = sessionRepo.estimateTokens(session)
         _state.update { it.copy(tokenEstimate = estimate) }
     }
 
@@ -589,6 +588,7 @@ class ChatViewModel(
         parsedAnyDialog = false
         enqueuedDialogs = 0
         playedDialogs.clear()
+        streamedDialogs.clear()
         bgmStarted = false
         sceneNumber = null
         bgmNumber = null
@@ -804,6 +804,7 @@ class ChatViewModel(
         queue.clear()
         enqueuedDialogs = 0
         playedDialogs.clear()
+        streamedDialogs.clear()
         terminal = null
         parsedAnyDialog = false
         cameraRequested = false
@@ -848,6 +849,7 @@ class ChatViewModel(
                 // {} 或错误 schema 的空条目静默忽略：不上屏、不计有效内容，整轮皆空走格式异常保护。
                 if (!event.dialog.hasContent()) return@handleEvent
                 parsedAnyDialog = true
+                streamedDialogs.add(event.dialog)
                 enqueueDialog(event.dialog)
                 val snapshot = _state.value
                 // 首条立即开播；队列空且打字/合成空闲时自动续播，合成等待期间绝不重复推进。
@@ -1239,14 +1241,14 @@ class ChatViewModel(
         return true
     }
 
-    // 历史回放不播语音、不打字，仅重建行与各项状态；长历史解析较贵放 Default，状态切换等副作用留在主线程。
+    // 历史回放不播语音、不打字，仅重建行与各项状态；冷缓存解析较贵放 Default，状态切换等副作用留在主线程。
     private suspend fun replayHistory(session: ChatSession) {
         val parsed = withContext(Dispatchers.Default) {
             session.history
                 .filter { it.complete }
                 .map { entry ->
                     entry.role to if (entry.role == Role.assistant) {
-                        DialogJsonParser.parseAll(entry.content)
+                        sessionRepo.dialogsOf(entry)
                     } else {
                         emptyList()
                     }
@@ -1305,11 +1307,10 @@ class ChatViewModel(
     }
 
     private suspend fun persistAssistant(rawText: String, complete: Boolean) {
-        // 成功轮按解析结果重编码：契约外散文与畸形对象不进上下文，展示条目保留做格式正例。
+        // 成功轮复用流上已解析的有效 dialog 重编码：契约外散文与畸形对象不进上下文，展示条目保留做格式正例；上屏内容即落盘内容。
         val content = if (complete) {
-            val dialogs = DialogJsonParser.parseAll(rawText).filter { it.hasContent() }
-            if (dialogs.isEmpty()) return
-            DialogJsonParser.encode(dialogs)
+            if (streamedDialogs.isEmpty()) return
+            DialogJsonParser.encode(streamedDialogs)
         } else {
             // 残片保持原文：不进请求，记录面板可查看。
             rawText

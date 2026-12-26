@@ -210,7 +210,8 @@ private fun SessionCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val preview = remember(session) { SessionsViewModel.previewOf(session) }
+    val container = LocalAppContainer.current
+    val preview = remember(session) { container.sessionRepository.previewOf(session) }
     OutlinedCard(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.outlinedCardColors(
