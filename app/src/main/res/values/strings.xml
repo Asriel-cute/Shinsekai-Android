@@ -280,6 +280,8 @@
     <string name="action_import_voice">一键导入.voice语音包</string>
     <string name="action_start_clone">开始克隆</string>
     <string name="voice_cloning">克隆中…</string>
+    <string name="voice_clone_success">克隆成功</string>
+    <string name="voice_clone_success_trimmed">克隆成功，参考音频超过 60 秒，已自动截取前 60 秒</string>
 
     <!-- 新手引导 -->
     <string name="onboarding_skip">跳过</string>

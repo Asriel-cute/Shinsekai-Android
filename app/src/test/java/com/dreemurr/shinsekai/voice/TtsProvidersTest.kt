@@ -67,6 +67,7 @@ class TtsProvidersTest {
         assertEquals("list_voice", listInput["action"]?.jsonPrimitive?.content)
         assertEquals("100", listInput["page_size"]?.jsonPrimitive?.content)
         assertEquals("0", listInput["page_index"]?.jsonPrimitive?.content)
+        assertFalse(listInput.containsKey("max_prompt_audio_length"))
 
         val create = parse(TtsRequests.aliyunCreateVoice("cosyvoice-v2", "data:audio/mpeg;base64,QUI=", "ja"))
         val createInput = create.getValue("input").jsonObject
@@ -74,6 +75,7 @@ class TtsProvidersTest {
         assertEquals("cosyvoice-v2", createInput["target_model"]?.jsonPrimitive?.content)
         assertEquals("data:audio/mpeg;base64,QUI=", createInput["audio"]?.jsonPrimitive?.content)
         assertEquals(listOf("ja"), createInput.getValue("language_hints").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("30.0", createInput["max_prompt_audio_length"]?.jsonPrimitive?.content)
         val prefix = createInput.getValue("prefix").jsonPrimitive.content
         assertEquals(8, prefix.length)
         assertTrue(prefix.all { it in 'a'..'z' || it in '0'..'9' })
@@ -86,10 +88,12 @@ class TtsProvidersTest {
         val query = parse(TtsRequests.aliyunQueryVoice("vid")).getValue("input").jsonObject
         assertEquals("query_voice", query["action"]?.jsonPrimitive?.content)
         assertEquals("vid", query["voice_id"]?.jsonPrimitive?.content)
+        assertFalse(query.containsKey("max_prompt_audio_length"))
 
         val delete = parse(TtsRequests.aliyunDeleteVoice("vid")).getValue("input").jsonObject
         assertEquals("delete_voice", delete["action"]?.jsonPrimitive?.content)
         assertEquals("vid", delete["voice_id"]?.jsonPrimitive?.content)
+        assertFalse(delete.containsKey("max_prompt_audio_length"))
 
         val synth = parse(TtsRequests.aliyunSynth("m", "v", "台词", "zh"))
         assertEquals("m", synth["model"]?.jsonPrimitive?.content)
@@ -157,15 +161,11 @@ class TtsProvidersTest {
     }
 
     @Test
-    fun aliyunSseFrameAndErrorParsers() {
-        assertArrayEquals("AB".toByteArray(), TtsResponses.aliyunSseAudioData("""{"output":{"audio":{"data":"QUI="}}}"""))
-        assertNull(TtsResponses.aliyunSseAudioData("""{"output":{"audio":{"data":""}}}"""))
-        assertNull(TtsResponses.aliyunSseAudioData("""{"output":{"audio":{"data":"%%%"}}}"""))
-        assertNull(TtsResponses.aliyunSseAudioData("bad"))
-
-        assertTrue(TtsResponses.aliyunSseFinished("""{"output":{"finish_reason":"stop"}}"""))
-        assertFalse(TtsResponses.aliyunSseFinished("""{"output":{"finish_reason":"running"}}"""))
-        assertFalse(TtsResponses.aliyunSseFinished("bad"))
+    fun aliyunAudioUrlAndErrorParsers() {
+        assertEquals("u", TtsResponses.aliyunAudioUrl("""{"output":{"audio":{"url":"u"}}}"""))
+        assertNull(TtsResponses.aliyunAudioUrl("""{"output":{"audio":{"url":"  "}}}"""))
+        assertNull(TtsResponses.aliyunAudioUrl("""{"output":{"audio":{"data":"QUI="}}}"""))
+        assertNull(TtsResponses.aliyunAudioUrl("bad"))
 
         assertEquals("m", TtsResponses.errorMessage("""{"message":"m"}"""))
         assertEquals("e", TtsResponses.errorMessage("""{"error":{"message":"e"}}"""))

@@ -5,6 +5,7 @@ import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Call
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.HeaderMap
 import retrofit2.http.Multipart
 import retrofit2.http.POST
@@ -21,14 +22,10 @@ interface TtsApi {
         @Body body: RequestBody,
     ): Call<ResponseBody>
 
-    // 阿里合成以 SSE 流式返回音频分片，@Streaming 避免响应体整体缓冲进内存。
+    // 阿里非流式合成返回 24h 时效音频链接；链接预签名，GET 不带 API Key。
     @Streaming
-    @POST
-    fun postStream(
-        @Url url: String,
-        @HeaderMap headers: Map<String, String>,
-        @Body body: RequestBody,
-    ): Call<ResponseBody>
+    @GET
+    fun download(@Url url: String): Call<ResponseBody>
 
     // MiniMax 音频上传：purpose 表单字段 + 文件分片。
     @Multipart

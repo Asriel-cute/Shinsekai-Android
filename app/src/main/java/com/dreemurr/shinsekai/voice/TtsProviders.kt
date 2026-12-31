@@ -56,6 +56,7 @@ private data class AliyunEnrollmentInput(
     val prefix: String? = null,
     val audio: String? = null,
     @SerialName("language_hints") val languageHints: List<String>? = null,
+    @SerialName("max_prompt_audio_length") val maxPromptAudioLength: Double? = null,
     @SerialName("voice_id") val voiceId: String? = null,
     @SerialName("page_size") val pageSize: Int? = null,
     @SerialName("page_index") val pageIndex: Int? = null,
@@ -147,6 +148,9 @@ private data class MiniMaxAudioSetting(
 
 internal object TtsRequests {
 
+    // 服务端默认只取前 10s 复刻，传上限 30s 让 30s 内素材用满。
+    private const val MAX_PROMPT_AUDIO_LENGTH = 30.0
+
     fun aliyunListVoice() = aliyunBody(
         AliyunEnrollmentInput(action = "list_voice", pageSize = 100, pageIndex = 0),
     )
@@ -158,6 +162,7 @@ internal object TtsRequests {
             prefix = randomVoicePrefix(),
             audio = audioDataUri,
             languageHints = aliyunLanguageHint(language),
+            maxPromptAudioLength = MAX_PROMPT_AUDIO_LENGTH,
         ),
     )
 
@@ -277,15 +282,10 @@ internal object TtsResponses {
     fun minimaxAudioHex(body: String): String? =
         parseObj(body)?.obj("data")?.str("audio")?.takeIf { it.isNotBlank() }
 
-    // 阿里 SSE 帧：output.audio.data 为 Base64 音频分片。
-    fun aliyunSseAudioData(frame: String): ByteArray? = parseObj(frame)
-        ?.obj("output")?.obj("audio")?.str("data")
+    // 阿里非流式合成：output.audio.url 为完整音频链接，24h 时效。
+    fun aliyunAudioUrl(body: String): String? = parseObj(body)
+        ?.obj("output")?.obj("audio")?.str("url")
         ?.takeIf { it.isNotBlank() }
-        ?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-
-    // 阿里 SSE 帧：finish_reason == stop 表示合成结束。
-    fun aliyunSseFinished(frame: String): Boolean =
-        parseObj(frame)?.obj("output")?.str("finish_reason") == "stop"
 
     // 统一错误信息提取：阿里 {message} / {error:{message}}，MiniMax {base_resp:{status_msg}}。
     fun errorMessage(body: String?): String? {

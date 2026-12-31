@@ -16,8 +16,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.Retrofit
-import java.io.BufferedReader
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -29,9 +27,9 @@ sealed interface VoiceIdsResult {
     data class Failure(val message: String) : VoiceIdsResult
 }
 
-// 克隆结果；成功携带可用 voice_id（阿里为服务端生成，MiniMax 为自定义值）。
+// 克隆结果；成功携带可用 voice_id（阿里为服务端生成，MiniMax 为自定义值），trimmed 表示参考音频被自动截断。
 sealed interface CloneVoiceResult {
-    data class Success(val voiceId: String) : CloneVoiceResult
+    data class Success(val voiceId: String, val trimmed: Boolean = false) : CloneVoiceResult
     data class Failure(val message: String) : CloneVoiceResult
 }
 
@@ -199,7 +197,7 @@ class TtsRepository {
         val language: String? = null, // 合成目标语言 → 阿里 language_hints / MiniMax language_boost
     )
 
-    // 合成台词语音（mp3 字节）；阿里走 SSE 流式，MiniMax 走同步 JSON。
+    // 合成台词语音（mp3 字节）；阿里走非流式 + 链接下载，MiniMax 走同步 JSON。
     suspend fun synth(params: SynthParams): SynthResult = withContext(Dispatchers.IO) {
         try {
             when (params.provider) {
@@ -244,12 +242,13 @@ class TtsRepository {
         return SynthResult.Ok(hexToBytes(hex))
     }
 
-    // SSE 逐段返回 Base64 拼接至 finish_reason==stop；非流式仅给 24h 时效链接，故不走非流式。
+    // 非流式合成等服务端完成后返回 24h 时效音频链接，再 GET 取回完整 mp3。
     private suspend fun synthAliyun(params: SynthParams): SynthResult {
         if (params.model.isBlank()) return SynthResult.Failure("无法从 Voice ID 解析合成模型")
-        val call = apiFor(params.baseUrl).postStream(
+        // 合成可达数十秒，不走 executePost，保留取消钩子。
+        val call = apiFor(params.baseUrl).post(
             url = "services/audio/tts/SpeechSynthesizer",
-            headers = bearer(params.apiKey) + mapOf("X-DashScope-SSE" to "enable"),
+            headers = bearer(params.apiKey),
             body = TtsRequests.aliyunSynth(
                 model = params.model.trim(),
                 voice = params.voiceId.trim(),
@@ -260,27 +259,36 @@ class TtsRepository {
         currentCoroutineContext().job.invokeOnCompletion {
             runCatching { call.cancel() }.onFailure { it.printStackTrace() }
         }
-        val response = call.execute()
-        if (!response.isSuccessful) return SynthResult.Failure(responseError(response))
-        val audio = ByteArrayOutputStream()
-        response.body()?.charStream()?.let { stream ->
-            BufferedReader(stream).use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val payload = line.removePrefix("data:").trim()
-                    if (payload.isEmpty() || payload == "[DONE]") continue
-                    TtsResponses.aliyunSseAudioData(payload)?.let { audio.write(it) }
-                    if (TtsResponses.aliyunSseFinished(payload)) break
-                }
-            }
+        val text = when (val http = readResponse(call.execute())) {
+            is HttpText.Err -> return SynthResult.Failure(http.message)
+            is HttpText.Ok -> http.text
         }
-        val bytes = audio.toByteArray()
+        val audioUrl = TtsResponses.aliyunAudioUrl(text)
+            ?: return SynthResult.Failure("合成响应缺少音频链接")
+        return downloadAudio(params.baseUrl, audioUrl)
+    }
+
+    // 音频链接预签名，GET 不带 API Key；Content-Length 校验保证不会把截断音频当完整。
+    private suspend fun downloadAudio(baseUrl: String, url: String): SynthResult {
+        val call = apiFor(baseUrl).download(url)
+        currentCoroutineContext().job.invokeOnCompletion {
+            runCatching { call.cancel() }.onFailure { it.printStackTrace() }
+        }
+        val response = call.execute()
+        if (!response.isSuccessful) return SynthResult.Failure("音频下载失败（HTTP ${response.code()}）")
+        val bytes = response.body()?.bytes() ?: ByteArray(0)
         if (bytes.isEmpty()) return SynthResult.Failure("合成响应中没有音频数据")
         return SynthResult.Ok(bytes)
     }
 
     private suspend fun cloneAliyun(params: CloneParams): CloneVoiceResult {
+        // 阿里参考音频最长 60 秒，超限自动截断前段；临时文件编码完即删。
+        val trim = AudioTrimmer.trim(params.cloneAudio)
+        val audioUri = try {
+            audioDataUri(trim.file)
+        } finally {
+            if (trim.trimmed) trim.file.delete()
+        }
         val createdText = when (
             val http = executePost(
                 baseUrl = params.baseUrl,
@@ -288,7 +296,7 @@ class TtsRepository {
                 apiKey = params.apiKey,
                 body = TtsRequests.aliyunCreateVoice(
                     targetModel = params.model.trim(),
-                    audioDataUri = audioDataUri(params.cloneAudio),
+                    audioDataUri = audioUri,
                     language = params.language,
                 ),
             )
@@ -306,7 +314,7 @@ class TtsRepository {
         repeat(ALIYUN_POLL_TIMES) {
             delay(ALIYUN_POLL_INTERVAL)
             when (val poll = pollAliyunOnce(params, voiceId)) {
-                AliyunPoll.Deployed -> return CloneVoiceResult.Success(voiceId)
+                AliyunPoll.Deployed -> return CloneVoiceResult.Success(voiceId, trim.trimmed)
                 AliyunPoll.Undeployed -> return CloneVoiceResult.Failure("音色审核未通过")
                 AliyunPoll.Pending -> consecutiveFailures = 0
                 is AliyunPoll.Failed -> if (++consecutiveFailures >= ALIYUN_POLL_FAILURES) {

@@ -214,7 +214,9 @@ class VoiceCloneViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 try {
                     container.voiceCardRepository.upsert(card)
-                    _toast.value = "克隆成功"
+                    _toast.value = appContext.getString(
+                        if (result.trimmed) R.string.voice_clone_success_trimmed else R.string.voice_clone_success,
+                    )
                     _finished.value = true
                 } catch (e: Exception) {
                     e.printStackTrace()

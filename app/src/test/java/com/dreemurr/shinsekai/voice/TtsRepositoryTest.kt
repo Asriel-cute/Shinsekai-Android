@@ -3,19 +3,22 @@ package com.dreemurr.shinsekai.voice
 import com.dreemurr.shinsekai.testutil.MockServerRule
 import com.dreemurr.shinsekai.testutil.assertInstanceOf
 import com.dreemurr.shinsekai.testutil.chatJson
-import com.dreemurr.shinsekai.testutil.sse
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.Base64
 
 class TtsRepositoryTest {
 
@@ -102,14 +105,10 @@ class TtsRepositoryTest {
     }
 
     @Test
-    fun aliyunSynthStreamsBase64FramesUntilStop(): Unit = runBlocking {
-        mock.enqueue(
-            sse(
-                """{"output":{"audio":{"data":"AQI="},"finish_reason":"running"}}""",
-                "[DONE]",
-                """{"output":{"audio":{"data":"Aw=="},"finish_reason":"stop"}}""",
-            ),
-        )
+    fun aliyunSynthDownloadsAudioFromUrl(): Unit = runBlocking {
+        val audioUrl = server.url("/audio/out.mp3").toString()
+        mock.enqueue("""{"output":{"audio":{"data":"","url":"$audioUrl"},"finish_reason":"stop"}}""")
+        server.enqueue(MockResponse.Builder().body(Buffer().write(byteArrayOf(1, 2, 3))).build())
         val result = assertInstanceOf(
             SynthResult.Ok::class.java,
             repo.synth(synthParams(TtsProvider.ALIYUN, model = "cosyvoice-v2", voiceId = "cosy-v2-x", text = "你好", language = "zh")),
@@ -119,13 +118,19 @@ class TtsRepositoryTest {
         val request = server.takeRequest()
         assertEquals("/aliyun/services/audio/tts/SpeechSynthesizer", request.target)
         assertEquals("Bearer key", request.headers["Authorization"])
-        assertEquals("enable", request.headers["X-DashScope-SSE"])
+        assertNull(request.headers["X-DashScope-SSE"])
         val body = chatJson.parseToJsonElement(request.body!!.utf8()).jsonObject
         assertEquals("cosyvoice-v2", body["model"]?.jsonPrimitive?.content)
         val input = body["input"]!!.jsonObject
         assertEquals("你好", input["text"]?.jsonPrimitive?.content)
         assertEquals("cosy-v2-x", input["voice"]?.jsonPrimitive?.content)
         assertEquals("[\"zh\"]", input["language_hints"].toString())
+
+        // 音频链接预签名，下载请求不带 API Key。
+        val download = server.takeRequest()
+        assertEquals("GET", download.method)
+        assertEquals("/audio/out.mp3", download.target)
+        assertNull(download.headers["Authorization"])
     }
 
     @Test
@@ -136,12 +141,25 @@ class TtsRepositoryTest {
         )
         assertEquals(0, server.requestCount)
 
-        mock.enqueue(sse("""{"output":{"finish_reason":"stop"}}"""))
-        assertEquals(SynthResult.Failure("合成响应中没有音频数据"), repo.synth(synthParams(TtsProvider.ALIYUN)))
+        mock.enqueue("""{"output":{"audio":{"data":""}}}""")
+        assertEquals(SynthResult.Failure("合成响应缺少音频链接"), repo.synth(synthParams(TtsProvider.ALIYUN)))
         server.takeRequest()
 
         mock.enqueue("bad", code = 500)
         assertEquals(SynthResult.Failure("服务器错误"), repo.synth(synthParams(TtsProvider.ALIYUN)))
+        server.takeRequest()
+
+        val audioUrl = server.url("/audio/out.mp3").toString()
+        mock.enqueue("""{"output":{"audio":{"url":"$audioUrl"}}}""")
+        mock.enqueue("expired", code = 403)
+        assertEquals(SynthResult.Failure("音频下载失败（HTTP 403）"), repo.synth(synthParams(TtsProvider.ALIYUN)))
+        server.takeRequest()
+        server.takeRequest()
+
+        mock.enqueue("""{"output":{"audio":{"url":"$audioUrl"}}}""")
+        mock.enqueue("")
+        assertEquals(SynthResult.Failure("合成响应中没有音频数据"), repo.synth(synthParams(TtsProvider.ALIYUN)))
+        server.takeRequest()
         server.takeRequest()
     }
 
@@ -306,11 +324,49 @@ class TtsRepositoryTest {
         assertTrue(createBody.contains("\"target_model\":\"cosyvoice-v2\""))
         assertTrue(createBody.contains("data:audio/mpeg;base64,AQ=="))
         assertTrue(createBody.contains("\"language_hints\":[\"ja\"]"))
+        assertTrue(createBody.contains("\"max_prompt_audio_length\":30.0"))
 
         val poll1 = server.takeRequest()
         assertEquals("/aliyun/services/audio/tts/customization", poll1.target)
         assertTrue(poll1.body!!.utf8().contains("\"action\":\"query_voice\""))
         assertTrue(poll1.body!!.utf8().contains("\"voice_id\":\"cosy-v1-prefix-uid\""))
+        server.takeRequest()
+    }
+
+    @Test
+    fun aliyunCloneTrimsOverlongAudioBeforeCreate(): Unit = runBlocking {
+        // MPEG1 Layer III 128kbps/44100Hz：单帧 417 字节约 26.1ms，3500 帧约 91 秒。
+        val frame = ByteArray(417)
+        frame[0] = 0xFF.toByte()
+        frame[1] = 0xFB.toByte()
+        frame[2] = 0x90.toByte()
+        val longMp3 = ByteArray(3500 * 417).also { out ->
+            for (i in 0 until 3500) frame.copyInto(out, i * 417)
+        }
+        val cloneAudio = File(tmp.root, "long.mp3").apply { writeBytes(longMp3) }
+        mock.enqueue("""{"output":{"voice_id":"v1"}}""")
+        mock.enqueue("""{"output":{"status":"OK"}}""")
+
+        val params = TtsRepository.CloneParams(
+            provider = TtsProvider.ALIYUN,
+            baseUrl = aliyunBase(),
+            apiKey = "key",
+            model = "cosyvoice-v2",
+            voiceId = "",
+            cloneAudio = cloneAudio,
+        )
+        assertEquals(CloneVoiceResult.Success("v1", trimmed = true), repo.cloneVoice(params))
+
+        val create = server.takeRequest()
+        val body = chatJson.parseToJsonElement(create.body!!.utf8()).jsonObject
+        val uri = body["input"]!!.jsonObject["audio"]!!.jsonPrimitive.content
+        assertTrue(uri.startsWith("data:audio/mpeg;base64,"))
+        val sent = Base64.getDecoder().decode(uri.removePrefix("data:audio/mpeg;base64,"))
+        val keptFrames = (60_000_000L / (1152 * 1_000_000L / 44100)).toInt()
+        assertEquals(keptFrames * 417, sent.size)
+        assertArrayEquals(longMp3.copyOfRange(0, sent.size), sent)
+        // 截断临时文件用完即删。
+        assertFalse(File(tmp.root, "long-trim60.mp3").exists())
         server.takeRequest()
     }
 
